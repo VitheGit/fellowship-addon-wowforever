@@ -138,6 +138,16 @@ function Client:login()
         UnitExists = function(unit) return client.units[unit] ~= nil end,
         UnitIsDead = function(unit) return client.units[unit] ~= nil and client.units[unit].dead == true end,
         -- group: set client.group = { { name, realm, player = true|false }, ... } (not including you)
+        IsInGuild = function() return client.guild ~= nil end,
+        -- friends: set client.friends = { "Cara Area52", ... }; connected if they're logged in
+        C_FriendList = {
+            GetNumFriends = function() return #(client.friends or {}) end,
+            GetFriendInfoByIndex = function(i)
+                local n = (client.friends or {})[i]
+                local dest = n and world:find(n)
+                return n and { name = n, connected = dest ~= nil and dest.online == true }
+            end,
+        },
         IsInGroup = function() return client.group ~= nil and #client.group > 0 end,
         IsInRaid = function() return client.raid == true end,
         GetNumGroupMembers = function() return client.group and (#client.group + 1) or 0 end,
@@ -204,6 +214,18 @@ function Client:login()
             SendAddonMessage = function(prefix, text, channel, target)
                 assert(#text <= 255, "addon message too long: " .. #text)
                 assert(#prefix <= 16)
+                if channel == "GUILD" then -- everyone online in the same guild (including you)
+                    if not client.guild then return 9 end
+                    local from = client.name .. " " .. client.realm
+                    world:schedule(world.time + 0.05, function()
+                        for _, dest in pairs(world.clients) do
+                            if dest.online and dest.guild == client.guild then
+                                dest:fire("CHAT_MSG_ADDON", prefix, text, "GUILD", from)
+                            end
+                        end
+                    end)
+                    return 0
+                end
                 if channel == "CHANNEL" then
                     local name = client.myChannels and client.myChannels[tonumber(target)]
                     local ch = name and world.channels[name:lower()]

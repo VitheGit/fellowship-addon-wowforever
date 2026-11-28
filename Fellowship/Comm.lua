@@ -81,6 +81,8 @@ function Comm:Init()
         if prefix ~= ns.PREFIX then return end
         if channel == "WHISPER" then
             Comm:OnFrame(text, sender, false)
+        elseif channel == "GUILD" or channel == "PARTY" or channel == "RAID" or channel == "INSTANCE_CHAT" then
+            Comm:OnFrame(text, sender, "group") -- only "where's my fellowship?" is accepted this way
         elseif channel == "CHANNEL" and ns.Channel:IsOurs(channelName, localID) then
             Comm:OnFrame(text, sender, true)
         end
@@ -107,6 +109,15 @@ function Comm:Send(target, payload, bulk)
     self:Pump()
 end
 
+-- One small message to everyone in our guild / party / raid (dist), e.g. "where's my fellowship?".
+function Comm:SendGroup(dist, payload)
+    msgCounter = (msgCounter % 46655) + 1
+    if #payload > MAX_DATA then return end
+    liveQueue[#liveQueue + 1] = { target = "#" .. dist, key = "#" .. dist:lower(), dist = dist,
+        text = toBase36(msgCounter) .. ":1:1:" .. payload }
+    self:Pump()
+end
+
 function Comm:DropTarget(key)
     for _, q in ipairs({ liveQueue, bulkQueue }) do
         for i = #q, 1, -1 do
@@ -121,7 +132,9 @@ end
 
 local function rawSend(item)
     local result
-    if item.target == ns.Channel.TARGET then
+    if item.dist then
+        result = C_ChatInfo.SendAddonMessage(ns.PREFIX, item.text, item.dist)
+    elseif item.target == ns.Channel.TARGET then
         local id = ns.Channel:Id()
         if id == 0 then return "sent" end -- left the channel meanwhile; gap fill will cover it
         result = C_ChatInfo.SendAddonMessage(ns.PREFIX, item.text, "CHANNEL", id)
@@ -137,7 +150,7 @@ local function rawSend(item)
         or result == E.AddonMessageLockdown or result == E.GeneralError then
         return "retry"
     end
-    if result == E.TargetOffline and item.target ~= ns.Channel.TARGET then
+    if result == E.TargetOffline and item.target ~= ns.Channel.TARGET and not item.dist then
         ns.Sync:MarkOffline(item.key)
         return "drop-target"
     end

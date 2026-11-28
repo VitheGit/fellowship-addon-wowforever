@@ -111,6 +111,15 @@ function Sync:Init()
     -- members we think are offline get a HI more often, so someone logging in on a new PC
     -- (who can't say hello first: they don't know the fellowship yet) is noticed quickly
     C_Timer.NewTicker(OFFLINE_HELLO_INTERVAL, function() Sync:HelloOffline() end)
+    -- not in a fellowship here (a new or spare PC)? look for it ourselves instead of waiting
+    -- for a member to notice: at login, a few more times, and whenever the group changes
+    for _, t in ipairs({ 6, 45, 120, 300 }) do C_Timer.After(t, function() Sync:FindMyFellowship() end) end
+    local groupQueued = false
+    ns.On("GROUP_ROSTER_UPDATE", function()
+        if groupQueued or ns.Store:ActiveId() then return end
+        groupQueued = true
+        C_Timer.After(3, function() groupQueued = false; Sync:FindMyFellowship() end)
+    end)
     -- remind about a newer Fellowship version at most once an hour (first check after login settles)
     C_Timer.After(30, function() Sync:UpdateReminder() end)
     C_Timer.NewTicker(60, function() Sync:UpdateReminder() end)
@@ -564,8 +573,10 @@ function Sync:OnMessage(sender, records, viaChannel)
     if proto ~= ns.PROTOCOL or not fid or fid == "" then return end
     local key = ns.Key(sender)
     if key == ns.meKey then return end
-    -- "/fship restore <you>" from someone who doesn't know which fellowship it is
-    if typ == "RJ" and fid == "*" and not viaChannel then
+    -- "/fship restore <you>" (or the automatic search) from someone who doesn't know which
+    -- fellowship it is; it can come by whisper or to the whole guild / group
+    if viaChannel == "group" and not (typ == "RJ" and fid == "*") then return end
+    if typ == "RJ" and fid == "*" and viaChannel ~= true then
         local af = ns.Store:Active()
         if af and not af.pendingFrom then return self:OnRejoinAsk(sender, ns.Store:ActiveId(), af) end
         return
@@ -796,6 +807,80 @@ function Sync:RequestRestore(target)
     ns.Print("Asked " .. ns.Short(name) .. ". If this character is in their fellowship, you'll get a Restore popup in a moment.")
 end
 
+-- Looking for our fellowship ourselves (a new or spare PC): ask the people most likely to be in
+-- it, our group, our guild and our online friends. Members answer with the Restore offer; anyone
+-- else ignores it, and players without Fellowship never see anything.
+local FIND_GAP = 100
+local findAsked = {} -- key -> GetTime()
+local function findTargets()
+    local out, seen = {}, {}
+    local function add(full)
+        full = ns.NormalizeName(full)
+        if not full or not full:find("-", 1, true) then return end
+        local k = ns.Key(full)
+        if k == ns.meKey or seen[k] then return end
+        seen[k] = true
+        out[#out + 1] = full
+    end
+    local n = (GetNumGroupMembers and GetNumGroupMembers()) or 0
+    if n > 0 and UnitFullName then
+        local raid = IsInRaid and IsInRaid()
+        for i = 1, raid and n or (n - 1) do
+            local unit = (raid and "raid" or "party") .. i
+            if not UnitExists or UnitExists(unit) then
+                local name, realm = UnitFullName(unit)
+                if name and name ~= "" and name ~= UNKNOWNOBJECT then
+                    add(realm and realm ~= "" and (name .. "-" .. realm) or name)
+                end
+            end
+        end
+    end
+    if C_FriendList and C_FriendList.GetNumFriends and C_FriendList.GetFriendInfoByIndex then
+        for i = 1, C_FriendList.GetNumFriends() or 0 do
+            local info = C_FriendList.GetFriendInfoByIndex(i)
+            if info and info.connected and info.name then add(info.name) end
+        end
+    end
+    if BNGetNumFriends and C_BattleNet and C_BattleNet.GetFriendNumGameAccounts and C_BattleNet.GetFriendGameAccountInfo then
+        for i = 1, BNGetNumFriends() or 0 do
+            for j = 1, C_BattleNet.GetFriendNumGameAccounts(i) or 0 do
+                local g = C_BattleNet.GetFriendGameAccountInfo(i, j)
+                local sameGame = g and (not g.wowProjectID or not WOW_PROJECT_ID or g.wowProjectID == WOW_PROJECT_ID)
+                if g and g.isOnline ~= false and sameGame and g.clientProgram == (BNET_CLIENT_WOW or "WoW")
+                    and type(g.characterName) == "string" and g.characterName ~= "" then
+                    local c = g.characterName
+                    if not c:find("[%s%-]") and g.realmName and g.realmName ~= "" then c = c .. "-" .. g.realmName end
+                    add(c)
+                end
+            end
+        end
+    end
+    return out
+end
+Sync.FindTargets = findTargets
+
+-- Returns how many people / groups were asked.
+function Sync:FindMyFellowship(manual)
+    if ns.Store:ActiveId() then return 0 end
+    if manual then
+        for k in pairs(rejoinDeclined) do rejoinDeclined[k] = nil end
+        ns.UI.inviteShown = nil
+    end
+    local now, n = GetTime(), 0
+    local function due(k)
+        if not manual and findAsked[k] and now - findAsked[k] < FIND_GAP then return false end
+        findAsked[k] = now
+        return true
+    end
+    local ask = S.Encode({ header("RJ", "*") })
+    for _, name in ipairs(findTargets()) do
+        if due(ns.Key(name)) then ns.Comm:Send(name, ask); n = n + 1 end
+    end
+    if IsInGuild and IsInGuild() and due("#guild") then ns.Comm:SendGroup("GUILD", ask); n = n + 1 end
+    ns.Debug("looking for our fellowship: asked " .. n)
+    return n
+end
+
 local rejoinAnswered = {} -- key -> GetTime()
 function Sync:OnRejoinAsk(sender, fid, f)
     local key = ns.Key(sender)
@@ -812,10 +897,15 @@ function Sync:OnInvite(sender, fid, name, records)
     local token, version = extra[1], extra[2]
     if extra[3] == "member" then
         -- "you're already one of us": only when we have no fellowship, never a "busy" reply
-        if ns.Store:ActiveId() or rejoinDeclined[fid] then return end
-        if ns.UI.inviteShown and GetTime() - ns.UI.inviteShown < 300 then return end
+        if ns.Store:ActiveId() then return end
         name = ns.Truncate(tostring(name or "?"), 48)
-        ns.UI:ShowInvite({ fid = fid, name = name, from = sender, token = "", restore = true })
+        local data = { fid = fid, name = name, from = sender, token = "", restore = true }
+        -- the Create Fellowship screen offers it too, even if the popup was closed
+        Sync.restoreOffer = data
+        ns.Fire("FELLOWSHIP_CHANGED")
+        if rejoinDeclined[fid] then return end
+        if ns.UI.inviteShown and GetTime() - ns.UI.inviteShown < 300 then return end
+        ns.UI:ShowInvite(data)
         return
     end
     if ns.Store:ActiveId() then
@@ -840,6 +930,7 @@ end
 
 function Sync:AcceptInvite(data)
     if ns.Store:ActiveId() then return end
+    Sync.restoreOffer = nil
     ns.Store:Create(data.fid, data.name, data.from)
     ns.Store:Get(data.fid).joinToken = data.token
     self:SendJoinRequest(data)
@@ -892,7 +983,7 @@ function Sync:DeclineInvite(data, reason)
     if data.restore then
         rejoinDeclined[data.fid] = true
         if reason ~= "timeout" then
-            ns.Print("You can restore it later by asking a member to /fship invite you.")
+            ns.Print("You can still restore it from the Fellowship window (/fs) while you're not in a fellowship.")
         end
         return
     end

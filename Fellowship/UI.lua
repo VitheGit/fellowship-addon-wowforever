@@ -939,6 +939,29 @@ function UI:Build()
         if ns.Trim(self:GetText()) == "" then none.create:Disable() else none.create:Enable() end
     end)
     none.create:Disable()
+    -- Already a member, on another computer? Restore instead of creating a new one.
+    none.restoreText = none:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    none.restoreText:SetPoint("TOP", none.input, "BOTTOM", 49, -40)
+    none.restoreText:SetWidth(460)
+    none.find = makeButton(none, "Find my fellowship", 160, function()
+        local n = ns.Sync:FindMyFellowship(true)
+        UI.lastSearch = GetTime()
+        if n == 0 then
+            ns.Print("Nobody to ask yet. Group up with a member, or type /fship restore <first> <last> with a member's name.")
+        else
+            ns.Print("Looking for your fellowship... A member needs to be online.")
+        end
+        UI:Refresh()
+    end)
+    none.find:SetPoint("TOP", none.restoreText, "BOTTOM", 0, -10)
+    none.restore = makeButton(none, "Restore", 220, function()
+        local offer = ns.Sync.restoreOffer
+        if offer then
+            if StaticPopup_Hide then StaticPopup_Hide("FELLOWSHIP_RESTORE") end
+            ns.Sync:AcceptInvite(offer)
+        end
+    end)
+    none.restore:SetPoint("TOP", none.restoreText, "BOTTOM", 0, -10)
     none.footer = none:CreateFontString(nil, "OVERLAY", "GameFontDisable")
     none.footer:SetPoint("BOTTOM", 0, 30)
     none.footer:SetWidth(460)
@@ -967,11 +990,11 @@ function UI:Init()
         OnAccept = function(_, data) UI.inviteShown = nil; ns.Sync:AcceptInvite(data) end,
         OnCancel = function(_, data, reason)
             UI.inviteShown = nil
-            if reason ~= "override" then ns.Sync:DeclineInvite(data, reason) end
+            if reason == "clicked" then ns.Sync:DeclineInvite(data, reason) end
         end,
         timeout = 0,
         whileDead = true,
-        hideOnEscape = true,
+        hideOnEscape = false, -- closing bags or the map with Escape at login used to throw it away
     }
     StaticPopupDialogs["FELLOWSHIP_ADMIN_OFFER"] = {
         text = "%s wants to make you the Admin of the Fellowship [%s]. Do you accept?",
@@ -1287,6 +1310,7 @@ end
 
 function UI.WishlistPanelForTest() return panels.wishlist end
 function UI.ActiveTabForTest() return activeTab end
+function UI.NonePanelForTest() return panels.none end
 
 function UI:UpdateSuggestions(text)
     local wl = panels.wishlist
@@ -1796,7 +1820,21 @@ function UI:Refresh()
             panels.options:Show()
             self:RefreshSettings()
         else
-            panels.none:Show()
+            local none = panels.none
+            none:Show()
+            local offer = ns.Sync.restoreOffer
+            if offer then
+                none.restoreText:SetText("|cff33ff99You're a member of " .. ns.Escape(offer.name) .. "!|r "
+                    .. ns.ColorName(offer.from) .. " found you. Restore it to rejoin and catch up on history.")
+                none.restore:SetText("Restore " .. ns.Escape(offer.name))
+                none.restore:Show(); none.find:Hide()
+            else
+                local looking = UI.lastSearch and GetTime() - UI.lastSearch < 30
+                none.restoreText:SetText(looking and "|cffffd100Looking for your fellowship...|r A member needs to be online."
+                    or "Already in a fellowship on another computer? Fellowship looks for it automatically when a "
+                    .. "member is online, or click below.")
+                none.find:Show(); none.restore:Hide()
+            end
         end
         return
     end

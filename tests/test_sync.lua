@@ -2369,5 +2369,97 @@ test("alts: numbering starts at 1 for each character; an old gap (0.20.4-0.21.2)
     eq(first, 1, "new alt's first event number")
 end)
 
+local function restoreOffer(c)
+    for _, p in ipairs(c.popups) do if p.which == "FELLOWSHIP_RESTORE" then return p end end
+end
+
+-- A friend who plays at home sometimes plays on a spare PC at someone's house: that PC has
+-- nothing (first visit) or an old copy (later visits). Members on that PC aren't the ones
+-- to notice him; he has to find the fellowship himself, quickly.
+test("spare PC: a fresh install finds its fellowship through the group, without waiting for a member", function()
+    local w, anna, bob, cara = setup()
+    w:advance(30)
+    bob:logout(); w:advance(5)
+    local home = bob.saved
+    bob.saved = nil; bob.popups = {}
+    -- members won't say HI first here (pretend they're on an old version that doesn't)
+    rawset(anna.ns.Sync, "HelloOffline", function() end); rawset(cara.ns.Sync, "HelloOffline", function() end)
+    joinGroup(bob, { { "Anna", "Silvermoon" } })
+    bob:login(); w:advance(10)
+    local pop = restoreOffer(bob)
+    assert(pop, "no restore offer within 10s")
+    eq(pop.b and pop.b:find("Anna", 1, true) ~= nil, true, "offer should come from anna")
+    bob.env.StaticPopupDialogs.FELLOWSHIP_RESTORE.OnAccept(nil, pop.data); w:advance(20)
+    assert(bob.ns.Store:IsMember(bob.ns.Store:ActiveId(), "Bob-Silvermoon"), "not restored")
+    bob:slash("/fs from the spare pc"); w:advance(3)
+    assert(anna:logContains("from the spare pc"), "anna didn't get it")
+    bob:logout(); w:advance(5)
+    local spare = bob.saved
+    -- home again for a while, then back to the spare PC with its old copy
+    bob.saved = home; bob:login(); w:advance(30)
+    anna:slash("/fs while bob was home"); w:advance(3)
+    bob:logout(); w:advance(5)
+    bob.saved = spare; bob.popups = {}
+    bob:login(); w:advance(40)
+    assert(bob.ns.Store:ActiveId(), "old copy on the spare PC lost the fellowship")
+    assert(bob:logContains("while bob was home") or #bob.ns.Store:Sorted(bob.ns.Store:ActiveId()) > 0)
+    local found = false
+    for _, e in ipairs(bob.ns.Store:Sorted(bob.ns.Store:ActiveId())) do
+        if e.k == "C" and e.d[1] == "while bob was home" then found = true end
+    end
+    assert(found, "spare PC didn't catch up")
+end)
+
+test("spare PC: online friends and the guild are asked too", function()
+    local w, anna, bob, cara = setup()
+    w:advance(30)
+    for _, c in ipairs({ anna, cara }) do rawset(c.ns.Sync, "HelloOffline", function() end) end
+    -- friends list
+    bob:logout(); w:advance(5)
+    bob.saved = nil; bob.popups = {}
+    bob.friends = { "Cara Area52", "Nobody Here" }
+    bob:login(); w:advance(10)
+    assert(restoreOffer(bob), "no offer through the friends list")
+    -- guild (a member answers the same person at most once a minute)
+    bob:logout(); w:advance(60)
+    bob.saved = nil; bob.popups = {}; bob.friends = nil
+    bob.guild, cara.guild = "Loot Kills", "Loot Kills"
+    bob:login(); w:advance(10)
+    assert(restoreOffer(bob), "no offer through the guild")
+    -- a stranger in the guild asking gets nothing
+    local x = w:client("Xan"); x.guild = "Loot Kills"; x:login(); w:advance(10)
+    assert(not restoreOffer(x), "stranger offered a restore")
+end)
+
+test("spare PC: closing the popup doesn't lose the restore; the Create screen offers it", function()
+    local w, anna, bob = setup()
+    w:advance(30)
+    bob:logout(); w:advance(5)
+    bob.saved = nil; bob.popups = {}
+    joinGroup(bob, { { "Anna", "Silvermoon" } })
+    bob:login(); w:advance(10)
+    local pop = restoreOffer(bob)
+    assert(pop, "no offer")
+    eq(bob.env.StaticPopupDialogs.FELLOWSHIP_RESTORE.hideOnEscape, false, "Escape shouldn't throw the offer away")
+    -- even after No, the window's Create screen has a Restore button
+    bob.env.StaticPopupDialogs.FELLOWSHIP_RESTORE.OnCancel(nil, pop.data, "clicked")
+    bob:slash("/fs")
+    local none = bob.ns.UI.NonePanelForTest()
+    assert(none.restore:IsShown(), "no Restore button on the Create screen")
+    none.restore:Click(); w:advance(20)
+    assert(bob.ns.Store:IsMember(bob.ns.Store:ActiveId(), "Bob-Silvermoon"), "Restore button didn't restore")
+    -- "Find my fellowship" asks again right away, even after a No
+    local w2, a2, b2 = setup()
+    w2:advance(30)
+    b2:logout(); w2:advance(5); b2.saved = nil; b2.popups = {}
+    rawset(a2.ns.Sync, "HelloOffline", function() end)
+    b2:login(); w2:advance(10)
+    assert(not restoreOffer(b2), "nobody to ask yet")
+    joinGroup(b2, { { "Anna", "Silvermoon" } })
+    b2:slash("/fs")
+    b2.ns.UI.NonePanelForTest().find:Click(); w2:advance(3)
+    assert(restoreOffer(b2), "Find my fellowship didn't find it")
+end)
+
 print(string.format("\n%d passed, %d failed", passed, failed))
 os.exit(failed == 0 and 0 or 1)

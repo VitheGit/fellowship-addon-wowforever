@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.22.0
+
+- **Playing on another PC finds your fellowship by itself.** Before, a computer without your Fellowship data (a new PC, or a spare one at a friend's house) waited for a member to notice you. Now it goes looking as soon as you log in. It asks your group, your guild and your online friends, then asks again a few times and whenever your group changes. Any member who gets the question sends the Restore offer within seconds.
+- **Restore button on the Create Fellowship screen.** When a member finds you, the Create screen in the Fellowship window (/fs) shows "Restore <your fellowship>", so you can still restore if you missed or closed the popup. Before that it shows a "Find my fellowship" button that asks again right away.
+- **Fix: pressing Escape threw the Restore popup away.** Escape (closing bags or the map right after logging in) counted as "No" and stopped the offer for the rest of the session. The popup now stays until you click Restore or No.
+- Everyone should update, including any spare PCs. Members on older versions don't answer the new search.
+
 ## 0.21.6
 
 - **Options tab.** Settings now live in the Fellowship window, on a new Options tab at the bottom of the sidebar, instead of a separate pop-up window. Announcements are on the left; loot level, chat color, the minimap button and tips are on the right.
