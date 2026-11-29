@@ -2461,5 +2461,20 @@ test("spare PC: closing the popup doesn't lose the restore; the Create screen of
     assert(restoreOffer(b2), "Find my fellowship didn't find it")
 end)
 
+test("a line that misses you right after login (or a restore) still shows in chat when it's filled in", function()
+    local w, anna, bob, cara = setup()
+    w:advance(90)
+    cara:logout(); w:advance(5)
+    cara:login(); w:advance(8)
+    w.dropper = function(from, to, text)
+        return from == "Bob Silvermoon" and to:lower():find("cara") and text:find("YAY THANKS", 1, true)
+    end
+    bob:slash("/fs YAY THANKS"); w:advance(2)
+    w.dropper = nil
+    assert(not cara:logContains("YAY THANKS"), "test setup: cara should have missed it")
+    bob:slash("/fs next one"); w:advance(5) -- the gap is noticed and filled, still in cara's first minute
+    assert(cara:logContains("YAY THANKS"), "filled-in line from this session was treated as old history")
+end)
+
 print(string.format("\n%d passed, %d failed", passed, failed))
 os.exit(failed == 0 and 0 or 1)

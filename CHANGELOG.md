@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.22.1
+
+- **Fix: lines said right after you log in or restore could be missing from your chat.** If a message didn't reach you live in your first minute online (for example while restoring on another PC), Fellowship filled it in a moment later but treated it as old history. It only went into the Fellowship window and the "while you were away" count, not your chat. Anything said after you logged in now shows in chat when it arrives, marked with how long ago it was sent.
+
 ## 0.22.0
 
 - **Playing on another PC finds your fellowship by itself.** Before, a computer without your Fellowship data (a new PC, or a spare one at a friend's house) waited for a member to notice you. Now it goes looking as soon as you log in. It asks your group, your guild and your online friends, then asks again a few times and whenever your group changes. Any member who gets the question sends the Restore offer within seconds.

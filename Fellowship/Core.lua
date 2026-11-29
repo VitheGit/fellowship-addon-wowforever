@@ -3,7 +3,7 @@
 local ADDON_NAME, ns = ...
 Fellowship = ns -- exposed for debugging (/dump Fellowship.Store:Active())
 
-ns.VERSION = "0.22.0"
+ns.VERSION = "0.22.1"
 ns.PREFIX = "Fellowship" -- addon message prefix (max 16 chars)
 ns.PROTOCOL = "1"
 
@@ -482,11 +482,16 @@ ns.Listen("EVENTS_ADDED", function(fid, added, live)
     if not live then
         -- A line that missed us and was filled in later: show recent ones in chat as usual
         -- (with how long ago they were sent). Right after login it's history: summarise instead.
+        -- A line sent while we were already logged in is never history, even in the first minute
+        -- (someone talking right after you restore on another PC).
         local settled = ns.loginTime and GetTime() - ns.loginTime > 60
         local now = ns.Now()
+        local since = ns.loginServerTime and (ns.loginServerTime - 5)
         local late = {}
         for _, e in ipairs(added) do
-            if settled and e.a ~= ns.me and (e.t or 0) >= now - 900 and (e.k == "C" or e.k == "A" or e.k == "M") then
+            local t = e.t or 0
+            local during = since and t >= since
+            if (during or (settled and t >= now - 900)) and e.a ~= ns.me and (e.k == "C" or e.k == "A" or e.k == "M") then
                 late[#late + 1] = e
             end
         end
@@ -696,6 +701,7 @@ ns.On("PLAYER_LOGIN", function()
     ns.me = ns.NormalizeName(last and last ~= "" and (first .. "-" .. last) or first)
     loginTime = GetTime()
     ns.loginTime = loginTime
+    ns.loginServerTime = ns.Now() -- lines sent after this were said while we were here
     ns.meKey = ns.Key(ns.me)
     ns.Store:InitCharacter()
     local _, classToken = UnitClass("player")
