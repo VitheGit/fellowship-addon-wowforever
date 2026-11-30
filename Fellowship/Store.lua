@@ -438,6 +438,13 @@ function Store:Roster(fid)
         end
     end
 
+    -- an account can choose which of its characters is shown as its main (Notes.lua)
+    if ns.Notes and ns.Notes.MainForChars then
+        for _, acct in pairs(accounts) do
+            local chosen = ns.Notes:MainForChars(acct.chars, fid)
+            if chosen then acct.main = chosen end
+        end
+    end
     local roster = {}
     for key, acct in pairs(accounts) do
         for _, n in ipairs(acct.chars) do
@@ -448,6 +455,10 @@ function Store:Roster(fid)
     local admin = adminKey and accounts[adminKey] and accounts[adminKey].main
     c.roster, c.admin, c.state = roster, admin, state
     return roster, admin, state
+end
+
+function Store:InvalidateRoster(fid)
+    invalidate(fid, true)
 end
 
 function Store:Role(fid, name)

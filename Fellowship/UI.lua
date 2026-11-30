@@ -1272,9 +1272,27 @@ function UI:BuildOptions(f)
     f.minimap:SetScript("OnClick", function(self) ns.MinimapButton:SetShown(self:GetChecked() and true or false) end)
     label("Show minimap button", RX + 24, -157)
 
+    -- which of your characters shows as your main (click to go through them)
+    label("Main character:", RX, -190)
+    f.main = makeButton(f, "", 190, function()
+        local fid = ns.Store:ActiveId()
+        if not fid then return end
+        local chars = ns.Notes.MyChars(fid)
+        if #chars < 2 then
+            ns.Print("Log into an alt once and it joins your fellowship; then you can pick your main here.")
+            return
+        end
+        local cur = ns.Store:Roster(fid)[ns.meKey]
+        local idx = 1
+        for i, c in ipairs(chars) do if cur and ns.Key(c) == ns.Key(cur.main) then idx = i end end
+        ns.Notes:SetMain(chars[idx % #chars + 1])
+        UI:RefreshSettings()
+    end)
+    f.main:SetPoint("TOPLEFT", RX, -206)
+
     local tip = label("|cff808080\"Share mine\" controls what your friends see from you; \"Show others'\" "
         .. "controls what you see.\n\nTo pick which chat tabs show Fellowship, right-click a chat tab and tick "
-        .. "\"Show Fellowship\" (or type /fship tab in that tab).|r", RX, -190)
+        .. "\"Show Fellowship\" (or type /fship tab in that tab).|r", RX, -244)
     tip:SetWidth(190)
     tip:SetJustifyH("LEFT")
     return f
@@ -1288,6 +1306,10 @@ function UI:RefreshSettings()
     f.minimap:SetChecked(ns.settings.minimapShow ~= false)
     f.color:SetText(ns.TextColor())
     f.colorPreview:SetText("|cff" .. ns.TextColor() .. "Hello, fellowship!|r")
+    local fid = ns.Store:ActiveId()
+    local me = fid and ns.Store:Roster(fid)[ns.meKey]
+    f.main:SetText(me and ns.Short(me.main) or "-")
+    if me then f.main:Enable() else f.main:Disable() end
 end
 
 -- Gear button, /fship settings and the minimap menu open the window on Options;
@@ -1748,7 +1770,15 @@ end
 -- Right-click a member: whisper/invite to group, plus role and removal options for the Admin.
 function UI:MemberMenuItems(m)
     local items = {}
-    if m.isMe then return items end
+    if m.isMe then
+        -- your own row: choose which of your characters is your main
+        for _, c in ipairs(m.chars or {}) do
+            if ns.Key(c) ~= ns.Key(m.main) then
+                items[#items + 1] = { "Make " .. ns.Short(c) .. " my main", function() ns.Notes:SetMain(c) end }
+            end
+        end
+        return items
+    end
     local target = ns.Short(m.online and m.name or m.main)
     if m.online then
         items[#items + 1] = { "Whisper", function()

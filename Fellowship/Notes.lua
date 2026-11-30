@@ -1,7 +1,8 @@
 -- Member notes: each member can write a short note about themselves ("Main: Hunter, alt: Mage",
 -- "Leveling Mining"), shown to everyone in the Members tab. Only you can set your own note.
 -- Synced like wishlists, outside the event log, so older versions just ignore it:
---   NL  fid proto "" ver | name v note        one character's note (newest v wins)
+--   NL  fid proto "" ver | name v note main   one character's note (newest v wins); main is the
+--                                             account's chosen main character ("" = oldest one)
 --   NV  fid proto reply ver | name v | ...    "these are the notes I have" (with a HI reply)
 local _, ns = ...
 local N = {}
@@ -38,6 +39,30 @@ function N:ForChars(chars, fid)
     return best and best.text ~= "" and best.text or nil
 end
 
+-- The main character an account chose (from its newest record), if it's still one of its characters.
+function N:MainForChars(chars, fid)
+    fid = fid or ns.Store:ActiveId()
+    local all = fid and notes(fid) or {}
+    local best
+    for _, name in ipairs(chars or {}) do
+        local n = all[ns.Key(name)]
+        if n and (not best or (n.v or 0) > (best.v or 0)) then best = n end
+    end
+    local want = best and best.main and best.main ~= "" and ns.Key(best.main)
+    if not want then return nil end
+    for _, name in ipairs(chars) do
+        if ns.Key(name) == want then return name end
+    end
+end
+
+local function myChars(fid)
+    local roster, _, state = ns.Store:Roster(fid)
+    local me = roster[ns.meKey]
+    local acct = me and state and state.accounts and state.accounts[me.account]
+    return acct and acct.chars or { ns.me }
+end
+N.MyChars = myChars
+
 function N:Mine()
     local fid = ns.Store:ActiveId()
     if not fid then return "" end
@@ -50,19 +75,46 @@ end
 function N:Records(fid, key)
     local n = (notes(fid) or {})[key]
     if not n then return nil end
-    return { header("NL", fid), { n.name, n.v, n.text } }
+    return { header("NL", fid), { n.name, n.v, n.text, n.main or "" } }
+end
+
+-- Our newest record carries both the note and the chosen main, so setting one keeps the other.
+local function save(fid, text, main)
+    local all = notes(fid)
+    local cur = all[ns.meKey]
+    local newest = 0
+    for _, name in ipairs(myChars(fid)) do
+        local n = all[ns.Key(name)]
+        if n and (n.v or 0) > newest then newest = n.v end
+    end
+    all[ns.meKey] = { name = ns.me, v = math.max(newest + 1, ((cur and cur.v) or 0) + 1, ns.Now()),
+        text = N.Clean(text), main = main or "" }
+    ns.Store:InvalidateRoster(fid)
+    local f = ns.Store:Get(fid)
+    if not f.pendingFrom then ns.Sync:Broadcast(fid, N:Records(fid, ns.meKey)) end
+    ns.Fire("NOTES_CHANGED", fid, ns.meKey)
+    return true
 end
 
 function N:Set(text)
     local fid = ns.Store:ActiveId()
-    local all = fid and notes(fid)
-    if not all then return false end
-    local cur = all[ns.meKey]
-    all[ns.meKey] = { name = ns.me, v = math.max(((cur and cur.v) or 0) + 1, ns.Now()), text = N.Clean(text) }
-    local f = ns.Store:Get(fid)
-    if not f.pendingFrom then ns.Sync:Broadcast(fid, self:Records(fid, ns.meKey)) end
-    ns.Fire("NOTES_CHANGED", fid, ns.meKey)
-    return true
+    if not fid or not notes(fid) then return false end
+    return save(fid, text, self:MainForChars(myChars(fid), fid))
+end
+
+-- Choose which of your characters is your main (nil or "" = back to the first one that joined).
+function N:SetMain(name)
+    local fid = ns.Store:ActiveId()
+    if not fid or not notes(fid) then return false end
+    local main = ""
+    if name and name ~= "" then
+        local want = ns.Key(name)
+        for _, c in ipairs(myChars(fid)) do
+            if ns.Key(c) == want then main = c end
+        end
+        if main == "" then return false end
+    end
+    return save(fid, self:Mine(), main)
 end
 
 function N:OnNote(sender, fid, records)
@@ -74,7 +126,9 @@ function N:OnNote(sender, fid, records)
     local all = notes(fid)
     local cur = all[key]
     if cur and (cur.v or 0) >= v then return end
-    all[key] = { name = name, v = v, text = N.Clean(r[3]) }
+    local main = r[4] and ns.NormalizeName(r[4]) or ""
+    all[key] = { name = name, v = v, text = N.Clean(r[3]), main = main }
+    ns.Store:InvalidateRoster(fid)
     ns.Fire("NOTES_CHANGED", fid, key)
 end
 
@@ -124,4 +178,32 @@ function N:Slash(rest)
     if rest:lower() == "clear" then rest = "" end
     self:Set(rest)
     ns.Print(rest ~= "" and ("Note set: " .. N.Clean(rest)) or "Note cleared.")
+end
+
+-- /fship main <first> <last> chooses your main, /fship main alone shows it, /fship main reset undoes it
+function N:SlashMain(rest)
+    rest = ns.Trim and ns.Trim(rest or "") or (rest or "")
+    local fid = ns.Store:ActiveId()
+    if not fid then ns.Print("You're not in a fellowship yet.") return end
+    local chars = myChars(fid)
+    local names = {}
+    for _, c in ipairs(chars) do names[#names + 1] = ns.Short(c) end
+    if rest == "" then
+        local m = ns.Store:Roster(fid)[ns.meKey]
+        ns.Print("Your main: " .. ns.Short(m and m.main or ns.me) .. ". Your characters here: " .. table.concat(names, ", ")
+            .. ". Change it with /fship main <first> <last>.")
+        return
+    end
+    if rest:lower() == "reset" or rest:lower() == "clear" then
+        self:SetMain("")
+        local m = ns.Store:Roster(fid)[ns.meKey]
+        ns.Print("Main reset to " .. ns.Short(m and m.main or ns.me) .. ".")
+        return
+    end
+    if not self:SetMain(ns.NormalizeName(rest)) then
+        ns.Print(ns.Escape(rest) .. " isn't one of your characters in this fellowship (" .. table.concat(names, ", ")
+            .. "). A character is added once you've logged into it.")
+        return
+    end
+    ns.Print("Your main is now " .. ns.Short(ns.NormalizeName(rest)) .. ".")
 end

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.23.0
+
+- **Choose your main character.** Until now your main was simply the first of your characters that joined the fellowship. You can now pick which one it is. Your main is the name shown in brackets after your alts in chat, like "Pocketsize (Vithe)", and the name the Members tab shows when you're offline. Three ways to set it:
+  - **Options tab:** click the "Main character" button to go through your characters.
+  - **Members tab:** right-click your own row and choose "Make <name> my main".
+  - **/fship main <first> <last>** (/fship main alone shows it, /fship main reset goes back to the default).
+- Everyone sees your choice, including members who were offline when you made it.
+- A character can be picked once it has joined the fellowship, which happens the first time you log into it.
+
 ## 0.22.1
 
 - **Fix: lines said right after you log in or restore could be missing from your chat.** If a message didn't reach you live in your first minute online (for example while restoring on another PC), Fellowship filled it in a moment later but treated it as old history. It only went into the Fellowship window and the "while you were away" count, not your chat. Anything said after you logged in now shows in chat when it arrives, marked with how long ago it was sent.

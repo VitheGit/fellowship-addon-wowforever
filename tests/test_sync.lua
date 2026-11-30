@@ -2476,5 +2476,47 @@ test("a line that misses you right after login (or a restore) still shows in cha
     assert(cara:logContains("YAY THANKS"), "filled-in line from this session was treated as old history")
 end)
 
+test("main character: choose which character shows as your main; everyone sees it, offline members too", function()
+    local w, anna, bob, cara = setup()
+    local bobalt = w:client("Bobalt"); bobalt:sameAccountAs(bob)
+    bob:logout(); w:advance(5)
+    bobalt:login(); w:advance(30)
+    local fid = anna.ns.Store:ActiveId()
+    eq(anna.ns.Store:Roster(fid)["bobalt-silvermoon"].main, "Bob-Silvermoon", "first character is the main by default")
+    bobalt:slash("/fship note Leveling a priest"); w:advance(3)
+    cara:logout(); w:advance(5)
+    -- not one of his characters
+    bobalt:slash("/fship main Anna Silvermoon")
+    assert(bobalt:logContains("isn't one of your characters"), "should refuse someone else's character")
+    bobalt:slash("/fship main bobalt silvermoon"); w:advance(3)
+    assert(bobalt:logContains("Your main is now Bobalt Silvermoon"))
+    eq(anna.ns.Store:Roster(fid)["bob-silvermoon"].main, "Bobalt-Silvermoon", "anna doesn't see the new main")
+    eq(anna.ns.Notes:ForChars({ "Bob-Silvermoon", "Bobalt-Silvermoon" }, fid), "Leveling a priest", "note kept")
+    -- his main's lines now show the alt as the main
+    bob.saved = bobalt.saved
+    bobalt:logout(); w:advance(5)
+    bob:login(); w:advance(30)
+    bob:slash("/fs on the old main"); w:advance(3)
+    assert(anna:logContains("Bob|r |cff808080(Bobalt)|r: |cff4fd1b5on the old main"), "line not shown with the chosen main")
+    -- setting a note from another character keeps the main
+    bob:slash("/fship note Back on my hunter"); w:advance(3)
+    eq(anna.ns.Store:Roster(fid)["bob-silvermoon"].main, "Bobalt-Silvermoon", "note change lost the main")
+    -- cara was offline: she catches up when she logs in
+    cara:login(); w:advance(150)
+    eq(cara.ns.Store:Roster(fid)["bob-silvermoon"].main, "Bobalt-Silvermoon", "offline member didn't catch up")
+    -- right-click your own row offers the switch; reset goes back to the first character
+    local list = bob.ns.Sync:MemberList(fid)
+    local mine
+    for _, m in ipairs(list) do if m.isMe then mine = m end end
+    local items = bob.ns.UI:MemberMenuItems(mine)
+    eq(items[1] and items[1][1], "Make Bob Silvermoon my main")
+    bob:slash("/fship main reset"); w:advance(3)
+    eq(anna.ns.Store:Roster(fid)["bob-silvermoon"].main, "Bob-Silvermoon", "reset")
+    -- the Options tab button goes through your characters
+    bob:slash("/fship settings")
+    bob.ns.UI:RefreshSettings()
+    eq(anna.ns.Store:Roster(fid)["bob-silvermoon"].main, "Bob-Silvermoon")
+end)
+
 print(string.format("\n%d passed, %d failed", passed, failed))
 os.exit(failed == 0 and 0 or 1)
