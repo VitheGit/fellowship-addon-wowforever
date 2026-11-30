@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.23.1
+
+- **Main character is now a drop-down.** In the Options tab, click "Main character" to see all your characters in the fellowship, including the one you're on. Your current main is marked; pick another to make it your main.
+- Right-clicking your own row in the Members tab edits your note again, as before. (0.23.0 tried to add main choices there, but they never showed.)
+
 ## 0.23.0
 
 - **Choose your main character.** Until now your main was simply the first of your characters that joined the fellowship. You can now pick which one it is. Your main is the name shown in brackets after your alts in chat, like "Pocketsize (Vithe)", and the name the Members tab shows when you're offline. Three ways to set it:

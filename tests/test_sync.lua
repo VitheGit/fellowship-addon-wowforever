@@ -2504,18 +2504,22 @@ test("main character: choose which character shows as your main; everyone sees i
     -- cara was offline: she catches up when she logs in
     cara:login(); w:advance(150)
     eq(cara.ns.Store:Roster(fid)["bob-silvermoon"].main, "Bobalt-Silvermoon", "offline member didn't catch up")
-    -- right-click your own row offers the switch; reset goes back to the first character
-    local list = bob.ns.Sync:MemberList(fid)
-    local mine
-    for _, m in ipairs(list) do if m.isMe then mine = m end end
-    local items = bob.ns.UI:MemberMenuItems(mine)
-    eq(items[1] and items[1][1], "Make Bob Silvermoon my main")
     bob:slash("/fship main reset"); w:advance(3)
     eq(anna.ns.Store:Roster(fid)["bob-silvermoon"].main, "Bob-Silvermoon", "reset")
-    -- the Options tab button goes through your characters
+    -- the Options tab drop-down lists all your characters, including the one you're on
     bob:slash("/fship settings")
-    bob.ns.UI:RefreshSettings()
-    eq(anna.ns.Store:Roster(fid)["bob-silvermoon"].main, "Bob-Silvermoon")
+    local opts = bob.ns.UI.OptionsPanelForTest()
+    opts.main:Click()
+    local labels = {}
+    for _, it in ipairs(bob.contextMenu or {}) do labels[#labels + 1] = it.text end
+    eq(#labels, 2, "drop-down should list both characters: " .. table.concat(labels, ", "))
+    assert(labels[1]:find("Bob Silvermoon (main)", 1, true), "current main not marked: " .. labels[1])
+    assert(labels[2]:find("Bobalt Silvermoon", 1, true), "alt missing")
+    bob.contextMenu[2].fn(); w:advance(3)
+    eq(anna.ns.Store:Roster(fid)["bob-silvermoon"].main, "Bobalt-Silvermoon", "picking from the drop-down")
+    opts.main:Click()
+    bob.contextMenu[1].fn(); w:advance(3)
+    eq(anna.ns.Store:Roster(fid)["bob-silvermoon"].main, "Bob-Silvermoon", "picking the character you're on")
 end)
 
 print(string.format("\n%d passed, %d failed", passed, failed))

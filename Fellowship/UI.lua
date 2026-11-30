@@ -1272,21 +1272,24 @@ function UI:BuildOptions(f)
     f.minimap:SetScript("OnClick", function(self) ns.MinimapButton:SetShown(self:GetChecked() and true or false) end)
     label("Show minimap button", RX + 24, -157)
 
-    -- which of your characters shows as your main (click to go through them)
     label("Main character:", RX, -190)
-    f.main = makeButton(f, "", 190, function()
+
+    -- which of your characters shows as your main: a drop-down of all of them
+    f.main = makeButton(f, "", 190, function(self)
         local fid = ns.Store:ActiveId()
-        if not fid then return end
-        local chars = ns.Notes.MyChars(fid)
-        if #chars < 2 then
-            ns.Print("Log into an alt once and it joins your fellowship; then you can pick your main here.")
-            return
-        end
+        if not fid or not ns.ContextMenu then return end
+        local chars = UI.MainChoices(fid)
         local cur = ns.Store:Roster(fid)[ns.meKey]
-        local idx = 1
-        for i, c in ipairs(chars) do if cur and ns.Key(c) == ns.Key(cur.main) then idx = i end end
-        ns.Notes:SetMain(chars[idx % #chars + 1])
-        UI:RefreshSettings()
+        ns.ContextMenu(self, function(_, root)
+            root:CreateTitle("Your main character")
+            for _, c in ipairs(chars) do
+                local chosen = cur and ns.Key(c) == ns.Key(cur.main)
+                root:CreateButton((chosen and "|cff33ff99" or "") .. ns.Short(c) .. (chosen and " (main)|r" or ""), function()
+                    ns.Notes:SetMain(c)
+                    UI:RefreshSettings()
+                end)
+            end
+        end)
     end)
     f.main:SetPoint("TOPLEFT", RX, -206)
 
@@ -1296,6 +1299,18 @@ function UI:BuildOptions(f)
     tip:SetWidth(190)
     tip:SetJustifyH("LEFT")
     return f
+end
+
+-- Your characters for the main drop-down: every one on your account in the fellowship, sorted,
+-- always including the one you're on.
+function UI.MainChoices(fid)
+    local out, seen = {}, {}
+    for _, c in ipairs(ns.Notes.MyChars(fid)) do
+        if not seen[ns.Key(c)] then seen[ns.Key(c)] = true; out[#out + 1] = c end
+    end
+    if not seen[ns.meKey] then out[#out + 1] = ns.me end
+    table.sort(out, function(a, b) return a:lower() < b:lower() end)
+    return out
 end
 
 function UI:RefreshSettings()
@@ -1308,7 +1323,7 @@ function UI:RefreshSettings()
     f.colorPreview:SetText("|cff" .. ns.TextColor() .. "Hello, fellowship!|r")
     local fid = ns.Store:ActiveId()
     local me = fid and ns.Store:Roster(fid)[ns.meKey]
-    f.main:SetText(me and ns.Short(me.main) or "-")
+    f.main:SetText((me and ns.Short(me.main) or "-") .. "  |cffffd100v|r")
     if me then f.main:Enable() else f.main:Disable() end
 end
 
@@ -1333,6 +1348,7 @@ end
 function UI.WishlistPanelForTest() return panels.wishlist end
 function UI.ActiveTabForTest() return activeTab end
 function UI.NonePanelForTest() return panels.none end
+function UI.OptionsPanelForTest() return panels.options end
 
 function UI:UpdateSuggestions(text)
     local wl = panels.wishlist
@@ -1770,15 +1786,7 @@ end
 -- Right-click a member: whisper/invite to group, plus role and removal options for the Admin.
 function UI:MemberMenuItems(m)
     local items = {}
-    if m.isMe then
-        -- your own row: choose which of your characters is your main
-        for _, c in ipairs(m.chars or {}) do
-            if ns.Key(c) ~= ns.Key(m.main) then
-                items[#items + 1] = { "Make " .. ns.Short(c) .. " my main", function() ns.Notes:SetMain(c) end }
-            end
-        end
-        return items
-    end
+    if m.isMe then return items end
     local target = ns.Short(m.online and m.name or m.main)
     if m.online then
         items[#items + 1] = { "Whisper", function()
