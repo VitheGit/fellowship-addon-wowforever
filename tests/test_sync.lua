@@ -2245,7 +2245,7 @@ test("new PC: a member without the fellowship's data is offered a one-click rest
     bob:logout(); w:advance(5)
     bob.saved = nil -- fresh install
     bob.popups = {}
-    bob:login(); w:advance(150) -- members say HI every couple of minutes
+    bob:login(); w:advance(270) -- members check on offline characters every couple of minutes
     local pop
     for _, p in ipairs(bob.popups) do if p.which == "FELLOWSHIP_RESTORE" then pop = p end end
     assert(pop, "no restore offer")
@@ -2269,7 +2269,7 @@ test("new PC: a member without the fellowship's data is offered a one-click rest
     local w2, x, y = setup()
     w2:advance(30)
     y:logout(); w2:advance(5); y.saved = nil; y.popups = {}
-    y:login(); w2:advance(150)
+    y:login(); w2:advance(270)
     local p2
     for _, p in ipairs(y.popups) do if p.which == "FELLOWSHIP_RESTORE" then p2 = p end end
     assert(p2, "no restore offer for y")
@@ -2287,7 +2287,7 @@ test("new PC: after a restore, new characters there join with the rest of the ac
     bob.saved = nil -- fresh install
     local bobalt = w:client("Bobalt"); bobalt:sameAccountAs(bob)
     bob.popups = {}
-    bob:login(); w:advance(150)
+    bob:login(); w:advance(270)
     local pop
     for _, p in ipairs(bob.popups) do if p.which == "FELLOWSHIP_RESTORE" then pop = p end end
     assert(pop, "no restore offer")
@@ -2309,7 +2309,7 @@ test("new PC: restored on an older version, a new character still finds the acco
     bob.saved = nil
     local bobalt = w:client("Bobalt"); bobalt:sameAccountAs(bob)
     bob.popups = {}
-    bob:login(); w:advance(150)
+    bob:login(); w:advance(270)
     local pop
     for _, p in ipairs(bob.popups) do if p.which == "FELLOWSHIP_RESTORE" then pop = p end end
     bob.env.StaticPopupDialogs.FELLOWSHIP_RESTORE.OnAccept(nil, pop.data); w:advance(30)
@@ -2520,6 +2520,40 @@ test("main character: choose which character shows as your main; everyone sees i
     opts.main:Click()
     bob.contextMenu[1].fn(); w:advance(3)
     eq(anna.ns.Store:Roster(fid)["bob-silvermoon"].main, "Bob-Silvermoon", "picking the character you're on")
+end)
+
+test("chat stays fast in a fellowship with lots of alts (background traffic never delays it)", function()
+    local w, anna, bob, cara = setup()
+    local all = { anna, bob, cara }
+    for _, c in ipairs(all) do
+        for i = 1, 4 do
+            local alt = w:client(c.name .. "alt" .. string.char(96 + i), c.realm); alt:sameAccountAs(c)
+            c:logout(); w:advance(2); alt:login(); w:advance(30); alt:logout(); w:advance(2); c:login(); w:advance(15)
+        end
+    end
+    for i = 1, 20 do all[(i % 3) + 1]:slash("/fs history " .. i); w:advance(1) end
+    w:advance(300)
+    local sent0, t0 = w.sent or 0, w.time
+    local worst = 0
+    for i = 1, 12 do
+        local who = all[(i % 3) + 1]
+        local msg = "probe line " .. i
+        who:slash("/fs " .. msg)
+        local start, waiting = w.time, {}
+        for _, c in ipairs(all) do if c ~= who then waiting[c] = true end end
+        for _ = 1, 200 do
+            w:advance(0.25)
+            for c in pairs(waiting) do
+                if c:logContains(msg) then worst = math.max(worst, w.time - start); waiting[c] = nil end
+            end
+            if not next(waiting) then break end
+        end
+        assert(not next(waiting), msg .. " never arrived")
+        w:advance(25)
+    end
+    assert(worst <= 2, "a chat line took " .. worst .. "s")
+    local perMinute = ((w.sent or 0) - sent0) / ((w.time - t0) / 60)
+    assert(perMinute < 60, string.format("too much background traffic: %.0f messages a minute", perMinute))
 end)
 
 print(string.format("\n%d passed, %d failed", passed, failed))

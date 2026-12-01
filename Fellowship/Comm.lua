@@ -2,8 +2,8 @@
 -- throttling and offline detection.
 --
 -- Wire frame: "<msgId>:<index>:<total>:<data>", at most 255 bytes.
--- Two queues: "live" (chat, presence, requests) always goes before "bulk" (history catch-up),
--- so a long backfill never delays a new chat line.
+-- Three queues: "urgent" (new chat lines and announcements) goes first, then "live" (presence,
+-- catch-up requests), then "bulk" (history catch-up), so nothing else ever delays a new chat line.
 local _, ns = ...
 local Comm = {}
 ns.Comm = Comm
@@ -12,7 +12,7 @@ local MAX_DATA = 238       -- 255 minus room for the frame header
 Comm.BURST = 10            -- addon message allowance per prefix
 Comm.RATE = 1              -- allowance regained per second (conservative Mainline value)
 
-local liveQueue, bulkQueue = {}, {}
+local urgentQueue, liveQueue, bulkQueue = {}, {}, {}
 local tokens, lastRefill = Comm.BURST, nil
 local ticker
 local msgCounter = 0
@@ -90,8 +90,9 @@ function Comm:Init()
     lastRefill = GetTime()
 end
 
--- Queue `payload` for `target`. bulk = true for history catch-up traffic.
-function Comm:Send(target, payload, bulk)
+-- Queue `payload` for `target`. bulk = true for history catch-up traffic; urgent = true for
+-- something people are waiting to see (a new chat line).
+function Comm:Send(target, payload, bulk, urgent)
     ns.Debug("-> " .. (payload:match("^[^\30\31]*") or "?") .. " to " .. tostring(target) .. " (" .. #payload .. " bytes)")
     msgCounter = (msgCounter % 46655) + 1
     local id = toBase36(msgCounter)
@@ -102,7 +103,7 @@ function Comm:Send(target, payload, bulk)
         pos = pos + n
     end
     if #parts == 0 then parts[1] = "" end
-    local q = bulk and bulkQueue or liveQueue
+    local q = urgent and urgentQueue or bulk and bulkQueue or liveQueue
     for i, p in ipairs(parts) do
         q[#q + 1] = { target = target, key = ns.Key(target), text = id .. ":" .. i .. ":" .. #parts .. ":" .. p }
     end
@@ -119,7 +120,7 @@ function Comm:SendGroup(dist, payload)
 end
 
 function Comm:DropTarget(key)
-    for _, q in ipairs({ liveQueue, bulkQueue }) do
+    for _, q in ipairs({ urgentQueue, liveQueue, bulkQueue }) do
         for i = #q, 1, -1 do
             if q[i].key == key then table.remove(q, i) end
         end
@@ -127,7 +128,7 @@ function Comm:DropTarget(key)
 end
 
 function Comm:Pending()
-    return #liveQueue + #bulkQueue
+    return #urgentQueue + #liveQueue + #bulkQueue
 end
 
 local function rawSend(item)
@@ -163,7 +164,7 @@ function Comm:Pump()
     tokens = math.min(Comm.BURST, tokens + (now - (lastRefill or now)) * Comm.RATE)
     lastRefill = now
     while tokens >= 1 do
-        local q = (#liveQueue > 0) and liveQueue or bulkQueue
+        local q = (#urgentQueue > 0) and urgentQueue or (#liveQueue > 0) and liveQueue or bulkQueue
         local item = q[1]
         if not item then break end
         local r = rawSend(item)
@@ -178,7 +179,7 @@ function Comm:Pump()
             break
         end
     end
-    local busy = (#liveQueue + #bulkQueue) > 0
+    local busy = (#urgentQueue + #liveQueue + #bulkQueue) > 0
     if busy and not ticker then
         ticker = C_Timer.NewTicker(0.25, function() Comm:Pump() end)
     elseif not busy and ticker then

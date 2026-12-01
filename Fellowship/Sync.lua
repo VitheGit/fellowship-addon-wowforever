@@ -35,7 +35,9 @@ ns.online = online
 
 local HELLO_INTERVAL = 120 -- also the longest a missed message can stay missing
 local PING_INTERVAL = 60
-local OFFLINE_HELLO_INTERVAL = 30
+-- Characters we think are offline only get a tiny "are you there?" now and then (a member on a
+-- new PC who isn't grouped with anyone waits for one). Everyone else says hello when they log in.
+local OFFLINE_HELLO_INTERVAL = 120
 local REQ_TIMEOUT = 60
 
 ---------------------------------------------------------------------------
@@ -59,12 +61,13 @@ local function decodeEvent(r)
     return e
 end
 
-local function send(target, records, bulk)
-    ns.Comm:Send(target, S.Encode(records), bulk)
+local function send(target, records, bulk, urgent)
+    ns.Comm:Send(target, S.Encode(records), bulk, urgent)
 end
 
 -- Events are sent in ~1KB messages so a long catch-up makes steady progress.
 local function sendEvents(target, fid, events, live, bulk)
+    local urgent = live and not bulk -- a new chat line or announcement: ahead of everything else
     local head = S.EncodeRecord(header("EV", fid, live and "1" or "0"))
     local batch, size = { head }, 0
     for _, e in ipairs(events) do
@@ -72,11 +75,11 @@ local function sendEvents(target, fid, events, live, bulk)
         batch[#batch + 1] = rec
         size = size + #rec + 1
         if size > 900 then
-            send(target, batch, bulk)
+            send(target, batch, bulk, urgent)
             batch, size = { head }, 0
         end
     end
-    if #batch > 1 then send(target, batch, bulk) end
+    if #batch > 1 then send(target, batch, bulk, urgent) end
 end
 
 -- Every character of every *other* member account (alts included).
@@ -102,7 +105,7 @@ end
 ---------------------------------------------------------------------------
 function Sync:Init()
     S = ns.Serializer
-    C_Timer.After(4, function() Sync:HelloAll() end)
+    C_Timer.After(4, function() Sync:HelloAll(true) end)
     -- after catching up: switch roles on for fellowships made before roles existed
     C_Timer.After(20, function() Sync:EnsureRoles() Sync:EnsureAccount() Sync:CheckAdminOffer() end)
     self:AutoJoinAlt()
@@ -198,9 +201,15 @@ end
 ---------------------------------------------------------------------------
 -- Presence and catch-up
 ---------------------------------------------------------------------------
-function Sync:Hello(fid, target, wantReply)
-    local f = ns.Store:Get(fid)
-    if not f then return end
+local fullHelloAt = {} -- key -> GetTime() we last sent them our whole HI
+
+-- "Are you there?": a HI with nothing in it (one small message). Anyone online answers with
+-- their whole HI, and then gets ours. Older versions answer it the same way.
+function Sync:Probe(fid, target)
+    send(target, { header("HI", fid, "1") })
+end
+
+local function helloRecords(f, fid, wantReply)
     local rec = { header("HI", fid, wantReply and "1" or "0") }
     for author, h in pairs(f.hwm) do
         if h > 0 or author == ns.me then
@@ -208,7 +217,14 @@ function Sync:Hello(fid, target, wantReply)
         end
     end
     if not f.hwm[ns.me] then rec[#rec + 1] = { ns.me, 0, ns.Store:GetClass(ns.me) } end
-    send(target, rec)
+    return rec
+end
+
+function Sync:Hello(fid, target, wantReply)
+    local f = ns.Store:Get(fid)
+    if not f then return end
+    fullHelloAt[ns.Key(target)] = GetTime()
+    send(target, helloRecords(f, fid, wantReply))
     -- a reply means they're online: compare wishlists too (they answer if theirs are newer)
     if not wantReply then
         ns.Wishlist:SendSummary(fid, target, true)
@@ -262,25 +278,52 @@ function Sync:OnPing(sender, records)
     ns.Fire("STATUS", key)
 end
 
-function Sync:HelloAll()
+-- Every couple of minutes, compare notes with everyone online. Members we think are offline
+-- aren't sent anything here: they say hello when they log in. At login (everyone = true) we
+-- don't know who's online yet, so everyone else gets a small "are you there?" instead.
+-- Every couple of minutes, compare notes with everyone online. On the fellowship channel that's
+-- one HI for everyone listening (each of them asks us for whatever they're missing); members not
+-- on the channel get their own. Members we think are offline aren't sent anything here: they say
+-- hello when they log in. At login (everyone = true) we don't know who's online yet, so everyone
+-- else gets a small "are you there?" instead.
+function Sync:HelloAll(everyone)
     local f, fid = ns.Store:Active()
     if not f then return end
     local targets = otherMembers(fid)
-    if f.pendingFrom and not ns.Store:IsMember(fid, f.pendingFrom) then
-        targets[#targets + 1] = f.pendingFrom
-    end
+    local pending = f.pendingFrom and not ns.Store:IsMember(fid, f.pendingFrom)
+    if pending then targets[#targets + 1] = f.pendingFrom end
+    local onChannel = not f.pendingFrom and ns.Channel:Ready() and ns.Channel:PeerCount() > 0
+    if onChannel then send(ns.Channel.TARGET, helloRecords(f, fid, false)) end
     local link = self:MyLinkEvent(fid)
     for _, name in ipairs(targets) do
-        if link then send(name, { header("LNK", fid), encodeEvent(link) }) end
-        self:Hello(fid, name, true)
+        local key = ns.Key(name)
+        local heard = onChannel and ns.Channel:HasPeer(key)
+        if online[key] == true or (pending and key == ns.Key(f.pendingFrom)) then
+            if not heard then
+                if link then send(name, { header("LNK", fid), encodeEvent(link) }) end
+                self:Hello(fid, name, true)
+            end
+        elseif everyone then
+            if link then send(name, { header("LNK", fid), encodeEvent(link) }) end
+            self:Probe(fid, name)
+        end
     end
 end
 
+-- Now and then, a small "are you there?" to members we think are offline (each of their
+-- characters: we can't tell which one they'll play), skipping accounts with a character online.
 function Sync:HelloOffline()
     local f, fid = ns.Store:Active()
     if not f or f.pendingFrom then return end
+    local roster = ns.Store:Roster(fid)
+    local accountOnline = {}
+    for key, m in pairs(roster) do
+        if online[key] == true then accountOnline[m.account] = true end
+    end
     for _, name in ipairs(otherMembers(fid)) do
-        if online[ns.Key(name)] ~= true then self:Hello(fid, name, true) end
+        local key = ns.Key(name)
+        local m = roster[key]
+        if online[key] ~= true and not (m and accountOnline[m.account]) then self:Probe(fid, name) end
     end
 end
 
@@ -400,7 +443,7 @@ function Sync:OnLink(sender, fid, records)
     end
 end
 
-function Sync:OnHello(sender, fid, f, wantReply, records)
+function Sync:OnHello(sender, fid, f, wantReply, records, viaChannel)
     local now = GetTime()
     pendingReq[fid] = pendingReq[fid] or {}
     local pend = pendingReq[fid]
@@ -428,13 +471,21 @@ function Sync:OnHello(sender, fid, f, wantReply, records)
             end
         end
     end
-    if not listedMe then -- they have none of ours (a HI only lists authors it has something from)
+    -- they have none of ours (a HI only lists authors it has something from; a probe lists nobody)
+    if not listedMe and #records > 1 then
         local gap = ns.Store:OwnGapAbove(fid, 0)
         if gap then send(sender, { header("FL", fid), { ns.me, gap } }) end
     end
     if #wants > 1 then send(sender, wants) end
     if classesChanged then ns.Fire("PRESENCE") end -- repaint names
-    if wantReply then self:Hello(fid, sender, false) end
+    if viaChannel then return end -- everyone's HI on the channel: just ask for what we're missing
+    if wantReply then
+        self:Hello(fid, sender, false)
+    elseif #records > 1 then
+        -- their answer to our "are you there?": now they need ours, to see what they're missing
+        local t = fullHelloAt[ns.Key(sender)]
+        if not t or GetTime() - t > 60 then self:Hello(fid, sender, false) end
+    end
     self:Ping(fid, sender) -- share where I am
 end
 
@@ -549,7 +600,11 @@ function Sync:OnRosterChanged(fid, added)
     self:CheckAdminOffer()
     for _, e in ipairs(added) do
         -- say hi to brand-new members so they can sync with us too
-        if e.k == "J" and e.a ~= ns.me and e.d[1] and ns.Key(e.d[1]) ~= ns.meKey then
+        -- (only for news: a catch-up full of old joins would otherwise say HI to everyone)
+        local recent = (e.t or 0) > ns.Now() - 600
+        if not recent then
+            -- history: nothing to do
+        elseif e.k == "J" and e.a ~= ns.me and e.d[1] and ns.Key(e.d[1]) ~= ns.meKey then
             self:Hello(fid, e.d[1], true)
         elseif e.k == "Y" and not ns.Store:SameAccount(fid, e.a, ns.me) then
             self:MarkOnline(ns.Key(e.a))
@@ -606,7 +661,7 @@ function Sync:OnMessage(sender, records, viaChannel)
     elseif typ == "CH" then
         if viaChannel then ns.Channel:OnAnnounce(key, h[4] == "1") end
     elseif typ == "HI" then
-        self:OnHello(sender, fid, f, h[4] == "1", records)
+        self:OnHello(sender, fid, f, h[4] == "1", records, viaChannel)
     elseif typ == "REQ" then
         self:OnRequest(sender, fid, records)
     elseif typ == "EV" then
@@ -973,7 +1028,7 @@ function Sync:CheckJoined(fid)
         ns.Print("Welcome to " .. ns.Escape(f.name) .. "! Catching up on history...")
         ns.Fire("FELLOWSHIP_CHANGED")
         self:EnsureAccount()
-        self:HelloAll()
+        self:HelloAll(true)
         return true
     end
     return false

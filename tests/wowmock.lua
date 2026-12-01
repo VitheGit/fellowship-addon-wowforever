@@ -378,7 +378,18 @@ function Client:logout()
     self:fire("PLAYER_LOGOUT")
     for _, n in pairs(self.myChannels or {}) do -- temporary channels end with the session
         local ch = self.world.channels[n:lower()]
-        if ch then ch.members[self.full] = nil end
+        if ch then
+            ch.members[self.full] = nil
+            -- everyone still on the channel sees us leave
+            for full in pairs(ch.members) do
+                local dest = self.world.clients[full:lower()]
+                if dest and dest.online and dest ~= self then
+                    local idx
+                    for i, cn in pairs(dest.myChannels or {}) do if cn:lower() == n:lower() then idx = i end end
+                    dest:fire("CHAT_MSG_CHANNEL_LEAVE", "", self.name .. " " .. self.realm, "", ch.name, "", "", 0, idx, ch.name)
+                end
+            end
+        end
     end
     self.myChannels = {}
     self.saved = deepcopy(self.env.FellowshipDB)

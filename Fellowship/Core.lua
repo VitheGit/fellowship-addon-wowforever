@@ -3,7 +3,7 @@
 local ADDON_NAME, ns = ...
 Fellowship = ns -- exposed for debugging (/dump Fellowship.Store:Active())
 
-ns.VERSION = "0.23.1"
+ns.VERSION = "0.24.0"
 ns.PREFIX = "Fellowship" -- addon message prefix (max 16 chars)
 ns.PROTOCOL = "1"
 
@@ -779,7 +779,7 @@ function ns.HandleSlash(input)
     elseif cmd == "who" or cmd == "members" then
         ns.Sync:PrintMembers()
     elseif cmd == "sync" then
-        ns.Sync:HelloAll()
+        ns.Sync:HelloAll(true)
         ns.Print("Asking online members for anything you missed.")
     elseif cmd == "say" then
         ns.Sync:PostChat(rest)

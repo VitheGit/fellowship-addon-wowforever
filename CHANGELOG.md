@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.24.0
+
+- **Much faster chat.** The game lets an addon send only about one message a second. Fellowship was spending most of that on background check-ins with every character in the fellowship, alts included. New chat lines and announcements (deaths, loot, level-ups) waited in line behind them. In a test fellowship with five players and three alts each, a chat line took 18 seconds on average to arrive; with six alts each, over a minute. Now it takes well under a second.
+  - New chat lines and announcements now always go first.
+  - The regular "what have you got?" check-in goes once over the hidden fellowship channel instead of separately to each member.
+  - Characters that are offline only get a tiny "are you there?" every two minutes, instead of the full check-in every 30 seconds. Accounts with a character online get none.
+- Overall the addon now sends about a fifth as many messages as before.
+- Everyone should update: the speed-up comes from each person's own client, so anyone on an older version still slows things down a bit for everyone.
+
 ## 0.23.1
 
 - **Main character is now a drop-down.** In the Options tab, click "Main character" to see all your characters in the fellowship, including the one you're on. Your current main is marked; pick another to make it your main.
