@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.25.0
+
+- **Levels for offline members.** The Members tab now keeps showing each member's level after they log off, greyed out, instead of a blank. Fellowship remembers the last level it saw them at (and shares it when they level up and when they log in), so members who were offline at the time learn it too.
+- **Alts and their levels in the tooltip.** Hover over a member in the Members tab to see every character on their account with its level, highest first, with their main and the character they're on marked.
+- Levels are shared under the same "Zone and level (Members tab)" option as before; turn off "Share mine" there and your level isn't shared.
+- Everyone needs 0.25.0 for their levels to show while they're offline.
+
 ## 0.24.0
 
 - **Much faster chat.** The game lets an addon send only about one message a second. Fellowship was spending most of that on background check-ins with every character in the fellowship, alts included. New chat lines and announcements (deaths, loot, level-ups) waited in line behind them. In a test fellowship with five players and three alts each, a chat line took 18 seconds on average to arrive; with six alts each, over a minute. Now it takes well under a second.

@@ -2556,5 +2556,38 @@ test("chat stays fast in a fellowship with lots of alts (background traffic neve
     assert(perMinute < 60, string.format("too much background traffic: %.0f messages a minute", perMinute))
 end)
 
+test("offline members keep showing their last level; the tooltip lists each character's level", function()
+    local w, anna, bob, cara = setup()
+    local bobalt = w:client("Bobalt"); bobalt:sameAccountAs(bob)
+    bobalt.level = 23
+    bob.level = 61
+    bob:logout(); w:advance(5)
+    bobalt:login(); w:advance(40)
+    bobalt:logout(); w:advance(5)
+    bob:login(); w:advance(40)
+    bob.level = 62
+    bob:fire("PLAYER_LEVEL_UP", 62); w:advance(10)
+    bob:logout(); w:advance(200)
+    local fid = anna.ns.Store:ActiveId()
+    local row
+    for _, m in ipairs(anna.ns.Sync:MemberList(fid)) do if m.account and m.main == "Bob-Silvermoon" then row = m end end
+    assert(row and not row.online, "bob should be offline")
+    eq(row.level, 62, "offline level")
+    eq(anna.ns.Professions:Level("Bobalt-Silvermoon"), 23, "alt level")
+    -- cara was offline the whole time: she learns them when she logs in
+    cara:logout(); w:advance(5); cara:login(); w:advance(150)
+    eq(cara.ns.Professions:Level("Bob-Silvermoon"), 62, "cara catches up bob's level")
+    eq(cara.ns.Professions:Level("Bobalt-Silvermoon"), 23, "cara catches up the alt's level")
+    -- tooltip
+    local lines = {}
+    rawset(anna.env, "GameTooltip", { SetOwner = function() end, Show = function() end, Hide = function() end,
+        AddLine = function(_, t) lines[#lines + 1] = t end,
+        AddDoubleLine = function(_, a, b) lines[#lines + 1] = a .. " = " .. b end })
+    anna.ns.UI:ShowMemberTooltip(nil, row)
+    local text = table.concat(lines, "\n")
+    assert(text:find("Bob Silvermoon|r |cff808080(main)|r = Level 62", 1, true), text)
+    assert(text:find("Bobalt Silvermoon|r = Level 23", 1, true), text)
+end)
+
 print(string.format("\n%d passed, %d failed", passed, failed))
 os.exit(failed == 0 and 0 or 1)

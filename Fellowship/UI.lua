@@ -1512,7 +1512,7 @@ local function renderMembers(p, fid)
                 c.seen:SetText("|cff33ff99Online|r")
             else
                 c.name:SetText("|cff6e6e6e" .. ns.Short(m.main) .. "|r")
-                c.level:SetText("")
+                c.level:SetText(m.level and ("|cff6e6e6e" .. m.level .. "|r") or "")
                 c.zone:SetText(GREY .. "Offline|r")
                 c.seen:SetText(GREY .. (m.seen and ns.Ago(m.seen) or "unknown") .. "|r")
             end
@@ -1630,10 +1630,22 @@ function UI:ShowMemberTooltip(owner, m)
         GameTooltip:AddLine("Last online " .. (m.seen and ns.Ago(m.seen) or "unknown"), 0.6, 0.6, 0.6)
     end
     if #m.chars > 1 then
-        local names = {}
-        for _, n in ipairs(m.chars) do names[#names + 1] = ns.Short(n) end
-        table.sort(names)
-        GameTooltip:AddLine("Characters: " .. table.concat(names, ", "), 0.8, 0.8, 0.8, true)
+        -- every character on the account with its level (the last one we know if they're offline)
+        GameTooltip:AddLine("Characters:", 1, 0.82, 0)
+        local chars = {}
+        for _, n in ipairs(m.chars) do chars[#chars + 1] = n end
+        table.sort(chars, function(a, b)
+            local la, lb = ns.Professions:Level(a) or 0, ns.Professions:Level(b) or 0
+            if la ~= lb then return la > lb end
+            return a < b
+        end)
+        for _, n in ipairs(chars) do
+            local lvl = ns.Professions:Level(n)
+            local here = m.online and ns.Key(n) == ns.Key(m.name)
+            local label = "  " .. ns.ColorName(n) .. (ns.Key(n) == ns.Key(m.main) and " |cff808080(main)|r" or "")
+                .. (here and " |cff33ff99(online)|r" or "")
+            GameTooltip:AddDoubleLine(label, lvl and ("Level " .. lvl) or "|cff808080Level ?|r", 1, 1, 1, 1, 1, 1)
+        end
     end
     local note = ns.Notes:ForChars(m.chars)
     if note then GameTooltip:AddLine("Note: " .. note, 1, 1, 1, true) end

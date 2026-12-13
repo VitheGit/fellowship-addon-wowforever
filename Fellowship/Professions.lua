@@ -2,7 +2,9 @@
 -- (GetProfessions / GetProfessionInfo) and shares them, so the Members tab can list them.
 -- Nobody types anything: it updates by itself when a skill goes up or a profession is learned.
 -- Synced like notes, outside the event log, so older versions just ignore it:
---   PL  fid proto "" ver | name v profs deaths one character's professions and death count (newest v wins)
+--   PL  fid proto "" ver | name v profs deaths level
+--                                             one character's professions, death count and level
+--                                             (newest v wins; level is "" if they don't share it)
 --   PV  fid proto reply ver | name v | ...     "these are the ones I have" (with a HI reply)
 -- profs is "Mining:150:300;Cooking:75:150" (name:level:max). deaths is the game's lifetime
 -- "Total deaths" statistic (GetStatistic(60)), so it counts deaths from before Fellowship too.
@@ -83,7 +85,43 @@ end
 function P:Records(fid, key)
     local r = (store(fid) or {})[key]
     if not r then return nil end
-    return { header("PL", fid), { r.name, r.v, r.text, r.deaths and tostring(r.deaths) or "" } }
+    return { header("PL", fid), { r.name, r.v, r.text, r.deaths and tostring(r.deaths) or "",
+        r.level and tostring(r.level) or "" } }
+end
+
+-- Levels we've seen members at (pings, level-up announcements), kept so the Members tab can show
+-- someone's level while they're offline. Levels only go up, so the highest one we know wins.
+local function seenLevels(fid)
+    local f = ns.Store:Get(fid)
+    if not f then return nil end
+    f.levels = f.levels or {}
+    return f.levels
+end
+
+function P:SawLevel(name, level, fid)
+    fid = fid or ns.Store:ActiveId()
+    level = tonumber(level)
+    local all = fid and seenLevels(fid)
+    if not all or not level or level < 1 or level > 200 or not name then return end
+    local key = ns.Key(name)
+    if (all[key] or 0) < level then all[key] = math.floor(level) end
+end
+
+-- The last level we know for a character (nil if never shared)
+function P:Level(name, fid)
+    fid = fid or ns.Store:ActiveId()
+    if not fid or not name then return nil end
+    local key = ns.Key(name)
+    local r = (store(fid) or {})[key]
+    local a, b = r and r.level, (seenLevels(fid) or {})[key]
+    if a and b then return math.max(a, b) end
+    return a or b
+end
+
+local function myLevel()
+    if ns.settings and ns.settings.shareLocation == false then return nil end
+    local l = UnitLevel and tonumber(UnitLevel("player"))
+    return l and l > 0 and l or nil
 end
 
 -- Lifetime deaths of this character from the game's statistics, or nil if unavailable.
@@ -106,7 +144,8 @@ end
 
 local function publish(fid, all, text, deaths)
     local cur = all[ns.meKey]
-    all[ns.meKey] = { name = ns.me, v = math.max(((cur and cur.v) or 0) + 1, ns.Now()), text = text, deaths = deaths }
+    all[ns.meKey] = { name = ns.me, v = math.max(((cur and cur.v) or 0) + 1, ns.Now()), text = text, deaths = deaths,
+        level = myLevel() }
     local f = ns.Store:Get(fid)
     if not f.pendingFrom then ns.Sync:Broadcast(fid, P:Records(fid, ns.meKey)) end
     ns.Fire("PROFESSIONS_CHANGED", fid, ns.meKey)
@@ -138,8 +177,8 @@ function P:Scan()
     local text = list and P.Encode(list) or (cur and cur.text) or ""
     local deaths = P.ReadDeaths()
     deaths = deaths or (cur and cur.deaths) -- the game's statistic is the truth when it has one
-    if cur and cur.text == text and cur.deaths == deaths then return end
-    if not cur and not list and not deaths then return end
+    if cur and cur.text == text and cur.deaths == deaths and cur.level == myLevel() then return end
+    if not cur and not list and not deaths and not myLevel() then return end
     publish(fid, all, text, deaths)
 end
 
@@ -162,7 +201,10 @@ function P:OnList(sender, fid, records)
     local all = store(fid)
     local cur = all[key]
     if cur and (cur.v or 0) >= v then return end
-    all[key] = { name = name, v = v, text = P.Encode(P.Decode(r[3])), deaths = tonumber(r[4]) }
+    local level = tonumber(r[5])
+    if level and (level < 1 or level > 200) then level = nil end
+    all[key] = { name = name, v = v, text = P.Encode(P.Decode(r[3])), deaths = tonumber(r[4]),
+        level = level and math.floor(level) }
     ns.Fire("PROFESSIONS_CHANGED", fid, key)
 end
 
@@ -203,4 +245,11 @@ ns.On("PLAYER_LOGIN", function() P:QueueScan(10) end)
 ns.On("SKILL_LINES_CHANGED", function() P:QueueScan() end)
 ns.On("CHAT_MSG_SKILL", function() P:QueueScan() end)
 ns.On("PLAYER_ALIVE", function() P:QueueScan(5) end)
+ns.On("PLAYER_LEVEL_UP", function() P:QueueScan(3) end)
 ns.Listen("FELLOWSHIP_CHANGED", function() P:QueueScan() end)
+-- level-up announcements (also ones caught up from history) tell us levels too
+ns.Listen("EVENTS_ADDED", function(fid, added)
+    for _, e in ipairs(added or {}) do
+        if e.k == "M" and e.d and e.d[1] == "level" then P:SawLevel(e.a, e.d[2], fid) end
+    end
+end)

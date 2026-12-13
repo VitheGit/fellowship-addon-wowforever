@@ -272,6 +272,7 @@ function Sync:OnPing(sender, records)
     local key = ns.Key(sender)
     if r and (tonumber(r[1]) or (r[2] and r[2] ~= "")) then
         status[key] = { level = tonumber(r[1]), zone = r[2] ~= "" and r[2] or nil }
+        ns.Professions:SawLevel(sender, r[1])
     else
         status[key] = nil
     end
@@ -1275,7 +1276,8 @@ function Sync:MemberList(fid)
         end
         list[#list + 1] = { key = ns.Key(shown), account = key, name = shown, main = acct.main, chars = acct.chars,
             since = acct.since, role = acct.role, online = on, status = status, where = where, isMe = isMe,
-            level = st and tonumber(st.level), zone = st and st.zone, seen = seen,
+            -- offline: the last level we know (they shared it when they were on)
+            level = (st and tonumber(st.level)) or ns.Professions:Level(shown, fid), zone = st and st.zone, seen = seen,
             achievements = count, roleLabel = ns.ROLE_LABEL[acct.role] or "Member",
             display = ns.WhoName(shown, acct.main, true) } -- member lists keep full names
     end
