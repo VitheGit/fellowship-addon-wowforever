@@ -1460,6 +1460,11 @@ function UI.MemberDeaths(m, fid)
     return total
 end
 
+-- Deaths of the character a row shows: the one they're on, or their main when offline.
+function UI.RowDeaths(m, fid)
+    return ns.Professions:Deaths(m.online and m.name or m.main, fid)
+end
+
 local function sortRoster(list)
     local key, rev = rosterSort.key, rosterSort.reverse
     local function value(m)
@@ -1469,7 +1474,7 @@ local function sortRoster(list)
         elseif key == "rank" then return RANK_ORDER[m.role] or 9
         elseif key == "seen" then return m.online and math.huge or (m.seen or 0)
         elseif key == "note" then return (ns.Notes:ForChars(m.chars) or "~"):lower()
-        elseif key == "deaths" then return -(UI.MemberDeaths(m) or -1)
+        elseif key == "deaths" then return -(UI.RowDeaths(m) or -1)
         elseif key == "profs" then
             local p = ns.Professions:For(m.name)[1]
             return p and -p.level or 1 end
@@ -1524,7 +1529,7 @@ local function renderMembers(p, fid)
             local primary = {}
             for _, pr in ipairs(profs) do if #primary < 2 then primary[#primary + 1] = pr end end
             c.profs:SetText((m.online and "" or GREY) .. ns.Escape(ns.Professions.Short(primary)) .. (m.online and "" or "|r"))
-            local deaths = UI.MemberDeaths(m, fid)
+            local deaths = UI.RowDeaths(m, fid)
             c.deaths:SetText(deaths and ((m.online and "" or GREY) .. deaths .. (m.online and "" or "|r")) or "")
             local note = ns.Notes:ForChars(m.chars, fid)
             if note then c.note:SetText(GREY .. ns.Escape(note) .. "|r")
@@ -1644,8 +1649,13 @@ function UI:ShowMemberTooltip(owner, m)
             local here = m.online and ns.Key(n) == ns.Key(m.name)
             local label = "  " .. ns.ColorName(n) .. (ns.Key(n) == ns.Key(m.main) and " |cff808080(main)|r" or "")
                 .. (here and " |cff33ff99(online)|r" or "")
-            GameTooltip:AddDoubleLine(label, lvl and ("Level " .. lvl) or "|cff808080Level ?|r", 1, 1, 1, 1, 1, 1)
+            local d = ns.Professions:Deaths(n)
+            local right = (lvl and ("Level " .. lvl) or "|cff808080Level ?|r")
+                .. (d and ("  |cffff6060" .. d .. (d == 1 and " death" or " deaths") .. "|r") or "")
+            GameTooltip:AddDoubleLine(label, right, 1, 1, 1, 1, 1, 1)
         end
+        local total = UI.MemberDeaths(m)
+        if total then GameTooltip:AddLine("Total deaths: " .. total, 1, 0.38, 0.38) end
     end
     local note = ns.Notes:ForChars(m.chars)
     if note then GameTooltip:AddLine("Note: " .. note, 1, 1, 1, true) end
@@ -1659,17 +1669,8 @@ function UI:ShowMemberTooltip(owner, m)
             end
         end
     end
-    local deaths = UI.MemberDeaths(m)
-    if deaths then
-        local parts = {}
-        if #m.chars > 1 then
-            for _, n in ipairs(m.chars) do
-                local d = ns.Professions:Deaths(n)
-                if d then parts[#parts + 1] = ns.Short(n) .. " " .. d end
-            end
-        end
-        GameTooltip:AddLine("Deaths: " .. deaths .. (#parts > 1 and (" (" .. table.concat(parts, ", ") .. ")") or ""), 0.8, 0.8, 0.8, true)
-    end
+    local deaths = #m.chars <= 1 and UI.MemberDeaths(m) -- alts: per character and total above
+    if deaths then GameTooltip:AddLine("Deaths: " .. deaths, 0.8, 0.8, 0.8, true) end
     GameTooltip:AddLine("Member since " .. date("%b %d, %Y", m.since), 0.8, 0.8, 0.8)
     GameTooltip:AddLine(m.achievements .. " achievement" .. (m.achievements == 1 and "" or "s") .. " shared", 0.8, 0.8, 0.8)
     if m.isMe then GameTooltip:AddLine("Click to " .. (note and "change" or "add") .. " your note", 0.5, 0.5, 0.5)

@@ -2589,5 +2589,32 @@ test("offline members keep showing their last level; the tooltip lists each char
     assert(text:find("Bobalt Silvermoon|r = Level 23", 1, true), text)
 end)
 
+test("deaths per character: the column shows the character in the row, the tooltip each one and the total", function()
+    local w, anna, bob = setup()
+    local bobalt = w:client("Bobalt"); bobalt:sameAccountAs(bob)
+    rawset(bob.env, "GetStatistic", function(id) if id == 60 then return "7" end end)
+    bob:fire("PLAYER_ALIVE"); w:advance(10)
+    bob:logout(); w:advance(5)
+    bobalt.globals = { GetStatistic = function(id) if id == 60 then return "3" end end }
+    bobalt:login(); w:advance(40)
+    local fid = anna.ns.Store:ActiveId()
+    local row
+    for _, m in ipairs(anna.ns.Sync:MemberList(fid)) do if m.main == "Bob-Silvermoon" then row = m end end
+    assert(row.online and row.name == "Bobalt-Silvermoon", "bob should be on his alt")
+    eq(anna.ns.UI.RowDeaths(row, fid), 3, "column shows the alt's deaths while he plays it")
+    eq(anna.ns.UI.MemberDeaths(row, fid), 10, "total")
+    local lines = {}
+    rawset(anna.env, "GameTooltip", { SetOwner = function() end, Show = function() end, Hide = function() end,
+        AddLine = function(_, t) lines[#lines + 1] = t end,
+        AddDoubleLine = function(_, a, b) lines[#lines + 1] = a .. " = " .. b end })
+    anna.ns.UI:ShowMemberTooltip(nil, row)
+    local text = table.concat(lines, "\n")
+    assert(text:find("7 deaths", 1, true) and text:find("3 deaths", 1, true), text)
+    assert(text:find("Total deaths: 10", 1, true), text)
+    bobalt:logout(); w:advance(200)
+    for _, m in ipairs(anna.ns.Sync:MemberList(fid)) do if m.main == "Bob-Silvermoon" then row = m end end
+    eq(anna.ns.UI.RowDeaths(row, fid), 7, "offline: the main's deaths")
+end)
+
 print(string.format("\n%d passed, %d failed", passed, failed))
 os.exit(failed == 0 and 0 or 1)

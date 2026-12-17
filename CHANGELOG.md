@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.25.1
+
+- **Deaths per character.** The Deaths column in the Members tab now shows the deaths of the character in that row (the one they're playing, or their main when they're offline), instead of the whole account added up.
+- **Death totals in the tooltip.** Hover over a member with alts to see each character's deaths next to its level, plus the total for all their characters.
+
 ## 0.25.0
 
 - **Levels for offline members.** The Members tab now keeps showing each member's level after they log off, greyed out, instead of a blank. Fellowship remembers the last level it saw them at (and shares it when they level up and when they log in), so members who were offline at the time learn it too.
