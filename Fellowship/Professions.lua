@@ -2,9 +2,10 @@
 -- (GetProfessions / GetProfessionInfo) and shares them, so the Members tab can list them.
 -- Nobody types anything: it updates by itself when a skill goes up or a profession is learned.
 -- Synced like notes, outside the event log, so older versions just ignore it:
---   PL  fid proto "" ver | name v profs deaths level
---                                             one character's professions, death count and level
---                                             (newest v wins; level is "" if they don't share it)
+--   PL  fid proto "" ver | name v profs deaths level online
+--                                             one character's professions, death count, level and
+--                                             when it was last online (newest v wins; level is ""
+--                                             if they don't share it)
 --   PV  fid proto reply ver | name v | ...     "these are the ones I have" (with a HI reply)
 -- profs is "Mining:150:300;Cooking:75:150" (name:level:max). deaths is the game's lifetime
 -- "Total deaths" statistic (GetStatistic(60)), so it counts deaths from before Fellowship too.
@@ -13,6 +14,7 @@ local P = {}
 ns.Professions = P
 
 P.SCAN_DELAY = 3
+P.ONLINE_REFRESH = 900 -- tell everyone "still online" this often (seconds)
 
 local function store(fid)
     local f = ns.Store:Get(fid)
@@ -86,7 +88,7 @@ function P:Records(fid, key)
     local r = (store(fid) or {})[key]
     if not r then return nil end
     return { header("PL", fid), { r.name, r.v, r.text, r.deaths and tostring(r.deaths) or "",
-        r.level and tostring(r.level) or "" } }
+        r.level and tostring(r.level) or "", r.online and tostring(r.online) or "" } }
 end
 
 -- Levels we've seen members at (pings, level-up announcements), kept so the Members tab can show
@@ -105,6 +107,14 @@ function P:SawLevel(name, level, fid)
     if not all or not level or level < 1 or level > 200 or not name then return end
     local key = ns.Key(name)
     if (all[key] or 0) < level then all[key] = math.floor(level) end
+end
+
+-- When a character was last online, as it told everyone (refreshed every few minutes while
+-- it's on), so "Last Online" is right even if we weren't online at the same time.
+function P:LastOnline(name, fid)
+    fid = fid or ns.Store:ActiveId()
+    local r = fid and name and (store(fid) or {})[ns.Key(name)]
+    return r and r.online
 end
 
 -- The last level we know for a character (nil if never shared)
@@ -145,7 +155,7 @@ end
 local function publish(fid, all, text, deaths)
     local cur = all[ns.meKey]
     all[ns.meKey] = { name = ns.me, v = math.max(((cur and cur.v) or 0) + 1, ns.Now()), text = text, deaths = deaths,
-        level = myLevel() }
+        level = myLevel(), online = ns.Now() }
     local f = ns.Store:Get(fid)
     if not f.pendingFrom then ns.Sync:Broadcast(fid, P:Records(fid, ns.meKey)) end
     ns.Fire("PROFESSIONS_CHANGED", fid, ns.meKey)
@@ -177,7 +187,8 @@ function P:Scan()
     local text = list and P.Encode(list) or (cur and cur.text) or ""
     local deaths = P.ReadDeaths()
     deaths = deaths or (cur and cur.deaths) -- the game's statistic is the truth when it has one
-    if cur and cur.text == text and cur.deaths == deaths and cur.level == myLevel() then return end
+    local fresh = cur and cur.online and ns.Now() - cur.online < P.ONLINE_REFRESH - 60
+    if cur and cur.text == text and cur.deaths == deaths and cur.level == myLevel() and fresh then return end
     if not cur and not list and not deaths and not myLevel() then return end
     publish(fid, all, text, deaths)
 end
@@ -203,8 +214,10 @@ function P:OnList(sender, fid, records)
     if cur and (cur.v or 0) >= v then return end
     local level = tonumber(r[5])
     if level and (level < 1 or level > 200) then level = nil end
+    local on = tonumber(r[6])
+    if on and on > ns.Now() + 300 then on = nil end -- not in the future
     all[key] = { name = name, v = v, text = P.Encode(P.Decode(r[3])), deaths = tonumber(r[4]),
-        level = level and math.floor(level) }
+        level = level and math.floor(level), online = on }
     ns.Fire("PROFESSIONS_CHANGED", fid, key)
 end
 
@@ -246,6 +259,9 @@ ns.On("SKILL_LINES_CHANGED", function() P:QueueScan() end)
 ns.On("CHAT_MSG_SKILL", function() P:QueueScan() end)
 ns.On("PLAYER_ALIVE", function() P:QueueScan(5) end)
 ns.On("PLAYER_LEVEL_UP", function() P:QueueScan(3) end)
+ns.On("PLAYER_LOGIN", function()
+    if C_Timer and C_Timer.NewTicker then C_Timer.NewTicker(P.ONLINE_REFRESH, function() P:QueueScan(1) end) end
+end)
 ns.Listen("FELLOWSHIP_CHANGED", function() P:QueueScan() end)
 -- level-up announcements (also ones caught up from history) tell us levels too
 ns.Listen("EVENTS_ADDED", function(fid, added)

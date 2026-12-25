@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.26.0
+
+- **Fix: alts showing as offline.** If someone made an alt while nobody else was online, members who logged in later never found out the alt existed. They ignored it completely: it stayed offline in their Members tab and they didn't see its chat. Alts now introduce themselves to everyone they meet and on the hidden fellowship channel, so this sorts itself out within seconds.
+- **"Last Online" is shared.** Before, it only counted times you saw someone yourself (or their last message), so someone who was on while you were offline could show "7d ago". Now everyone tells the fellowship when they were last online, refreshed every 15 minutes while they play, so it's right for everyone.
+- Everyone should update. Each person's "Last Online" is only shared once they're on 0.26.0.
+
 ## 0.25.1
 
 - **Deaths per character.** The Deaths column in the Members tab now shows the deaths of the character in that row (the one they're playing, or their main when they're offline), instead of the whole account added up.

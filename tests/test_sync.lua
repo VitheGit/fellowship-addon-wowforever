@@ -2616,5 +2616,36 @@ test("deaths per character: the column shows the character in the row, the toolt
     eq(anna.ns.UI.RowDeaths(row, fid), 7, "offline: the main's deaths")
 end)
 
+test("an alt that joined while everyone was offline is recognised (and shown online) by members who log in later", function()
+    local w, anna, bob, cara = setup()
+    w:advance(60)
+    cara:logout(); bob:logout(); w:advance(5)
+    local alt = w:client("Annalt"); alt:sameAccountAs(anna)
+    anna:logout(); w:advance(5)
+    alt:login(); w:advance(60)
+    bob:login(); w:advance(30)
+    local fid = bob.ns.Store:ActiveId()
+    assert(bob.ns.Store:IsMember(fid, "Annalt-Silvermoon"), "bob doesn't know anna's alt")
+    eq(bob.ns.Sync:IsOnline("Annalt-Silvermoon"), true, "alt not shown online for bob")
+    alt:slash("/fs hello from the alt"); w:advance(3)
+    assert(bob:logContains("hello from the alt"), "bob ignores the alt's chat")
+end)
+
+test("Last Online is shared: members who weren't on at the same time still see when someone was last on", function()
+    local w, anna, bob, cara = setup()
+    w:advance(60)
+    anna:logout(); w:advance(5)
+    w:advance(7 * 86400) -- anna away a week
+    cara:logout(); w:advance(5)
+    bob:logout(); w:advance(3600)
+    cara:login(); w:advance(30); cara:logout(); w:advance(86400) -- cara on yesterday, alone
+    bob:login(); w:advance(5)
+    anna:login(); w:advance(150)
+    local fid = anna.ns.Store:ActiveId()
+    local seen
+    for _, m in ipairs(anna.ns.Sync:MemberList(fid)) do if m.main == "Cara-Area52" or m.main == "Cara-Silvermoon" then seen = m.seen end end
+    assert(seen and anna.ns.Now() - seen < 2 * 86400, "cara shown as last online " .. tostring(seen and (anna.ns.Now() - seen)) .. "s ago")
+end)
+
 print(string.format("\n%d passed, %d failed", passed, failed))
 os.exit(failed == 0 and 0 or 1)

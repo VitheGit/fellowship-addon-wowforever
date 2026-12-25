@@ -294,8 +294,12 @@ function Sync:HelloAll(everyone)
     local pending = f.pendingFrom and not ns.Store:IsMember(fid, f.pendingFrom)
     if pending then targets[#targets + 1] = f.pendingFrom end
     local onChannel = not f.pendingFrom and ns.Channel:Ready() and ns.Channel:PeerCount() > 0
-    if onChannel then send(ns.Channel.TARGET, helloRecords(f, fid, false)) end
     local link = self:MyLinkEvent(fid)
+    if onChannel then
+        -- an alt introduces itself on the channel too (members who missed its join need it to trust it)
+        if link then send(ns.Channel.TARGET, { header("LNK", fid), encodeEvent(link) }) end
+        send(ns.Channel.TARGET, helloRecords(f, fid, false))
+    end
     for _, name in ipairs(targets) do
         local key = ns.Key(name)
         local heard = onChannel and ns.Channel:HasPeer(key)
@@ -639,7 +643,7 @@ function Sync:OnMessage(sender, records, viaChannel)
     end
 
     ns.Debug("<- " .. tostring(typ) .. " from " .. sender)
-    if viaChannel and (typ == "INV" or typ == "ACC" or typ == "DEC" or typ == "LNK") then return end
+    if viaChannel and (typ == "INV" or typ == "ACC" or typ == "DEC") then return end
     if typ == "INV" then return self:OnInvite(sender, fid, h[4], records) end
     if typ == "ACC" then return self:OnAccept(sender, fid, records) end
     if typ == "DEC" then return self:OnDecline(sender, fid, h[4], records) end
@@ -650,9 +654,23 @@ function Sync:OnMessage(sender, records, viaChannel)
     if typ == "LNK" then return self:OnLink(sender, fid, records) end
     if not self:Trusted(fid, f, key) then
         if typ == "HI" then self:TellFormerMember(sender, fid, records) end
+        -- an alt that joined while we were offline: its own join (Y) is proof enough
+        if typ == "EV" then
+            for i = 2, #records do
+                local r = records[i]
+                if r and r[4] == "Y" and ns.Key(r[1] or "") == key then self:OnLink(sender, fid, { h, r }) end
+            end
+        end
         return
     end
+    local wasOnline = online[key] == true
     self:MarkOnline(key)
+    -- someone we hadn't seen yet: if this character joined as an alt, introduce it, in case
+    -- they missed our join while they were offline
+    if not wasOnline then
+        local link = self:MyLinkEvent(fid)
+        if link then send(sender, { header("LNK", fid), encodeEvent(link) }) end
+    end
     ns.Store:SetSeen(sender)
     self:NoteVersion(h[5])
     if viaChannel then ns.Channel:PeerHeard(key) end
@@ -1258,8 +1276,11 @@ function Sync:MemberList(fid)
             count = count + (achievements[k] or 0)
             if isMe and k == ns.meKey then shown = n
             elseif not isMe and online[k] == true and not on then shown, on = n, true end
-            local s = ns.Store:GetSeen(n) or ns.Store:LastActive(fid, n)
-            if s and (not seen or s > seen) then seen = s end
+            -- what we saw ourselves, their latest message, or what they told everyone
+            for _, s in ipairs({ ns.Store:GetSeen(n) or 0, ns.Store:LastActive(fid, n) or 0,
+                ns.Professions:LastOnline(n, fid) or 0 }) do
+                if s > 0 and (not seen or s > seen) then seen = s end
+            end
         end
         local status
         if on then
