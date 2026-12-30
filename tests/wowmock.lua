@@ -83,7 +83,20 @@ function World:client(name, realm)
         online = false, log = {}, popups = {}, session = 0 }, Client)
     c.full = c.name .. "-" .. c.realm
     self.clients[c.full:lower()] = c
+    self.bnetIds = self.bnetIds or {}
+    self.nextBnet = (self.nextBnet or 100) + 1
+    c.bnetId = self.nextBnet
+    self.bnetIds[c.bnetId] = c
     return c
+end
+
+-- Make clients Battle.net friends with each other (everyone with everyone).
+function World:bnetFriends(...)
+    local list = { ... }
+    for _, a in ipairs(list) do
+        a.bnet = a.bnet or {}
+        for _, b in ipairs(list) do if a ~= b then table.insert(a.bnet, b) end end
+    end
 end
 
 -- WoW Forever style: every character is "First Last" (here: name + realm-as-last-name),
@@ -140,6 +153,30 @@ function Client:login()
         -- group: set client.group = { { name, realm, player = true|false }, ... } (not including you)
         IsInGuild = function() return client.guild ~= nil end,
         -- friends: set client.friends = { "Cara Area52", ... }; connected if they're logged in
+        BNGetNumFriends = function() return #(client.bnet or {}) end,
+        BNSendGameData = function(id, prefix, text)
+            assert(#text <= 4078)
+            local dest = world.bnetIds[id]
+            if not dest or not dest.online then return end
+            world.sent = (world.sent or 0) + 1
+            world.bnetSent = (world.bnetSent or 0) + 1
+            local fromId = client.bnetId
+            world:schedule(world.time + 0.05, function()
+                if dest.online then dest:fire("BN_CHAT_MSG_ADDON", prefix, text, "WHISPER", fromId) end
+            end)
+        end,
+        C_BattleNet = (function()
+            local function info(c)
+                return c and { gameAccountID = c.bnetId, clientProgram = "WoW", isOnline = c.online,
+                    characterName = c.online and c.name or nil, realmName = c.online and c.realm or nil,
+                    factionName = c.faction or "Alliance" }
+            end
+            return {
+                GetFriendNumGameAccounts = function(i) return (client.bnet or {})[i] and 1 or 0 end,
+                GetFriendGameAccountInfo = function(i, j) return info((client.bnet or {})[i]) end,
+                GetGameAccountInfoByID = function(id) return info(world.bnetIds[id]) end,
+            }
+        end)(),
         C_FriendList = {
             GetNumFriends = function() return #(client.friends or {}) end,
             GetFriendInfoByIndex = function(i)
@@ -152,7 +189,7 @@ function Client:login()
         IsInRaid = function() return client.raid == true end,
         GetNumGroupMembers = function() return client.group and (#client.group + 1) or 0 end,
         UnitIsPlayer = function(unit) return client.units[unit] and client.units[unit].player end,
-        UnitFactionGroup = function(unit) if unit == "player" then return "Alliance" end return client.units[unit] and client.units[unit].faction end,
+        UnitFactionGroup = function(unit) if unit == "player" then return client.faction or "Alliance" end return client.units[unit] and client.units[unit].faction end,
         UnitLevel = function() return client.level or 60 end,
         UnitGUID = function(unit) return unit == "player" and ("Player-" .. client.name) or nil end,
         GetZoneText = function() return client.zone or "Elwynn Forest" end,
@@ -228,7 +265,7 @@ function Client:login()
                 end
                 if channel == "CHANNEL" then
                     local name = client.myChannels and client.myChannels[tonumber(target)]
-                    local ch = name and world.channels[name:lower()]
+                    local ch = name and world.channels[(client.faction or "Alliance") .. ":" .. name:lower()]
                     if not ch or not ch.members[client.full] then return 9 end
                     if client.lockdown then return 11 end
                     local b = client.bucket
@@ -267,7 +304,7 @@ function Client:login()
                 if world.dropper and world.dropper(from, target, text) then return 0 end
                 world:schedule(world.time + 0.05, function()
                     local dest = world:find(target)
-                    if dest and dest.online then
+                    if dest and dest.online and (dest.faction or "Alliance") == (client.faction or "Alliance") then
                         dest:fire("CHAT_MSG_ADDON", prefix, text, channel, from)
                     elseif client.online then
                         client:system(string.format("No player named '%s' is currently playing.", target))
@@ -281,10 +318,10 @@ function Client:login()
     client.myChannels = {}
     if not client.noChannels then
         base.JoinTemporaryChannel = function(name, password)
-            local ch = world.channels[name:lower()]
+            local ch = world.channels[(client.faction or "Alliance") .. ":" .. name:lower()]
             if not ch then
                 ch = { name = name, password = password, members = {} }
-                world.channels[name:lower()] = ch
+                world.channels[(client.faction or "Alliance") .. ":" .. name:lower()] = ch
             elseif (ch.password or "") ~= (password or "") then
                 client:system("Wrong password for " .. name .. ".")
                 return
@@ -306,7 +343,7 @@ function Client:login()
             for i, n in pairs(client.myChannels) do
                 if n:lower() == name:lower() then
                     client.myChannels[i] = nil
-                    local ch = world.channels[n:lower()]
+                    local ch = world.channels[(client.faction or "Alliance") .. ":" .. n:lower()]
                     if ch then ch.members[client.full] = nil end
                 end
             end
@@ -377,7 +414,7 @@ end
 function Client:logout()
     self:fire("PLAYER_LOGOUT")
     for _, n in pairs(self.myChannels or {}) do -- temporary channels end with the session
-        local ch = self.world.channels[n:lower()]
+        local ch = self.world.channels[(self.faction or "Alliance") .. ":" .. n:lower()]
         if ch then
             ch.members[self.full] = nil
             -- everyone still on the channel sees us leave

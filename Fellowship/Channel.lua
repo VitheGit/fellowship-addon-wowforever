@@ -268,4 +268,8 @@ function Ch:PrintStatus()
     else
         ns.Print("Fellowship channel: not joined; using whispers.")
     end
+    local cross = ns.Comm:BnetReachable()
+    if #cross > 0 then
+        ns.Print(string.format("Other faction: %d Battle.net friend%s online, reached over Battle.net.", #cross, #cross == 1 and "" or "s"))
+    end
 end

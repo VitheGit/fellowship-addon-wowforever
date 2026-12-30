@@ -1309,7 +1309,7 @@ test("hidden channel: one message reaches everyone; unique name and password per
     eq(chan(bob):Name(), name, "bob on another channel"); eq(chan(cara):Name(), name, "cara on another channel")
     assert(name:match("^Fs%w+$") and #name == 12, "channel name " .. name)
     assert(not name:lower():find("friday", 1, true), "name gives away the fellowship")
-    local ch = w.channels[name:lower()]
+    local ch = w.channels["Alliance:" .. name:lower()]
     assert(ch.password and #ch.password == 10, "no password")
     eq(chan(anna):PeerCount(), 2, "anna hasn't heard bob and cara on the channel")
     -- a chat line: one channel message, no whispers
@@ -1334,14 +1334,14 @@ test("hidden channel: a taken name moves everyone to the same next name", functi
     w:advance(10)
     local name = chan(anna):Name()
     for _, c in ipairs({ anna, bob, cara }) do c.env.LeaveChannelByName(name) end
-    w.channels[name:lower()] = { name = name, password = "someoneelse", members = { ["Zed-Elsewhere"] = true } }
+    w.channels["Alliance:" .. name:lower()] = { name = name, password = "someoneelse", members = { ["Zed-Elsewhere"] = true } }
     for _, c in ipairs({ anna, bob, cara }) do chan(c):Refresh() end
     w:advance(10)
     for _, c in ipairs({ anna, bob, cara }) do eq(chan(c):Name(), name .. "2", c.name .. "'s channel") end
     assert(chan(anna):Ready(), "not joined")
     bob:slash("/fs after the move"); w:advance(1)
     assert(anna:logContains("after the move") and cara:logContains("after the move"), "not delivered")
-    assert(not w.channels[name:lower()].members["Anna-Silvermoon"], "joined the stranger's channel")
+    assert(not w.channels["Alliance:" .. name:lower()].members["Anna-Silvermoon"], "joined the stranger's channel")
 end)
 
 test("hidden channel: members without it still get whispers; removal moves to a new channel", function()
@@ -1363,7 +1363,7 @@ test("hidden channel: members without it still get whispers; removal moves to a 
     local new = chan(anna):Name()
     assert(new ~= old, "removal didn't move the channel")
     eq(chan(bob):Name(), new, "bob didn't move")
-    assert(not w.channels[new:lower()].members["Cara-Area52"], "removed member is on the new channel")
+    assert(not w.channels["Alliance:" .. new:lower()].members["Cara-Area52"], "removed member is on the new channel")
     anna:slash("/fs after removal"); w:advance(2)
     assert(bob:logContains("after removal"), "bob missed it")
     assert(not cara:logContains("after removal"), "removed member still hears the fellowship")
@@ -2645,6 +2645,34 @@ test("Last Online is shared: members who weren't on at the same time still see w
     local seen
     for _, m in ipairs(anna.ns.Sync:MemberList(fid)) do if m.main == "Cara-Area52" or m.main == "Cara-Silvermoon" then seen = m.seen end end
     assert(seen and anna.ns.Now() - seen < 2 * 86400, "cara shown as last online " .. tostring(seen and (anna.ns.Now() - seen)) .. "s ago")
+end)
+
+test("Alliance and Horde: members on the other faction talk over Battle.net; the rest catch up through them", function()
+    local w, anna, bob, cara = setup()
+    w:advance(60)
+    -- bob logs into a Horde character (same name here for simplicity)
+    bob:logout(); w:advance(5)
+    bob.faction = "Horde"
+    -- without Battle.net friendship, nothing gets across
+    bob:login(); w:advance(30)
+    anna:slash("/fs can horde hear me"); w:advance(3)
+    assert(not bob:logContains("can horde hear me"), "test setup: whispers shouldn't cross factions")
+    bob:logout(); w:advance(5)
+    -- anna and bob are Battle.net friends
+    w:bnetFriends(anna, bob)
+    bob:login(); w:advance(30)
+    local fid = anna.ns.Store:ActiveId()
+    eq(anna.ns.Sync:IsOnline("Bob-Silvermoon"), true, "anna doesn't see horde bob online")
+    eq(bob.ns.Sync:IsOnline("Anna-Silvermoon"), true, "bob doesn't see anna online")
+    anna:slash("/fs hello horde"); w:advance(3)
+    assert(bob:logContains("hello horde"), "bob missed anna's line")
+    bob:slash("/fs hello alliance"); w:advance(3)
+    assert(anna:logContains("hello alliance"), "anna missed bob's line")
+    -- cara isn't bob's Battle.net friend: she still gets his lines through anna (within a few minutes)
+    bob:slash("/fs for cara too"); w:advance(150)
+    assert(cara.ns.Store:Sorted(fid) and (function()
+        for _, e in ipairs(cara.ns.Store:Sorted(fid)) do if e.k == "C" and e.d[1] == "for cara too" then return true end end
+    end)(), "cara never got bob's line")
 end)
 
 print(string.format("\n%d passed, %d failed", passed, failed))

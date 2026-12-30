@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.27.0
+
+- **Alliance and Horde in one fellowship.** The game doesn't let addon messages cross factions: whispers and the hidden fellowship channel only reach your own faction. Fellowship now also talks over Battle.net, which does work across factions. If you're Battle.net (BattleTag) friends with a member on the other faction, you see each other online, chat live and share everything as usual.
+- Members on the other faction who aren't your Battle.net friends still catch up through anyone who can reach both sides. Their lines can arrive a couple of minutes late, marked "(Xm ago)". To be safe, have at least one person on each side add the others as Battle.net friends.
+- /fship channel now also says how many Battle.net friends on the other faction you're reaching.
+- Everyone should update.
+
 ## 0.26.0
 
 - **Fix: alts showing as offline.** If someone made an alt while nobody else was online, members who logged in later never found out the alt existed. They ignored it completely: it stayed offline in their Members tab and they didn't see its chat. Alts now introduce themselves to everyone they meet and on the hidden fellowship channel, so this sorts itself out within seconds.

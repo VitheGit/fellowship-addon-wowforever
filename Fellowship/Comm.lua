@@ -87,6 +87,13 @@ function Comm:Init()
             Comm:OnFrame(text, sender, true)
         end
     end)
+    -- addon data from a Battle.net friend (on either faction)
+    ns.On("BN_CHAT_MSG_ADDON", function(prefix, text, _, senderID)
+        if prefix ~= ns.PREFIX or not (C_BattleNet and C_BattleNet.GetGameAccountInfoByID) then return end
+        local ok, g = pcall(C_BattleNet.GetGameAccountInfoByID, senderID)
+        local name = ok and Comm.BnetCharName(g)
+        if name then Comm:OnFrame(text, name, false) end
+    end)
     lastRefill = GetTime()
 end
 
@@ -131,6 +138,55 @@ function Comm:Pending()
     return #urgentQueue + #liveQueue + #bulkQueue
 end
 
+---------------------------------------------------------------------------
+-- Battle.net: whispers and custom channels don't cross factions, but Battle.net friends can
+-- send each other addon data whatever their faction. Members on the other faction who are on
+-- our Battle.net friends list are reached that way.
+---------------------------------------------------------------------------
+local bnetCache, bnetCachedAt = {}, -100
+local function myFaction() return UnitFactionGroup and UnitFactionGroup("player") end
+
+local function bnetCharName(g)
+    local c = g and g.characterName
+    if type(c) ~= "string" or c == "" then return nil end
+    if not c:find("[%s%-]") and g.realmName and g.realmName ~= "" then c = c .. "-" .. g.realmName end
+    return ns.NormalizeName(c)
+end
+Comm.BnetCharName = bnetCharName
+
+-- key -> { id = gameAccountID, faction } for Battle.net friends playing this game right now
+local function bnetFriends()
+    local now = GetTime()
+    if now - bnetCachedAt < 5 then return bnetCache end
+    bnetCachedAt, bnetCache = now, {}
+    if not (BNGetNumFriends and BNSendGameData and C_BattleNet and C_BattleNet.GetFriendNumGameAccounts
+        and C_BattleNet.GetFriendGameAccountInfo) then return bnetCache end
+    for i = 1, BNGetNumFriends() or 0 do
+        for j = 1, C_BattleNet.GetFriendNumGameAccounts(i) or 0 do
+            local g = C_BattleNet.GetFriendGameAccountInfo(i, j)
+            local sameGame = g and (not g.wowProjectID or not WOW_PROJECT_ID or g.wowProjectID == WOW_PROJECT_ID)
+            if g and sameGame and g.isOnline ~= false and g.clientProgram == (BNET_CLIENT_WOW or "WoW") and g.gameAccountID then
+                local name = bnetCharName(g)
+                if name then bnetCache[ns.Key(name)] = { id = g.gameAccountID, faction = g.factionName } end
+            end
+        end
+    end
+    return bnetCache
+end
+
+-- The Battle.net game account to use for this member, if they're on the other faction.
+function Comm:BnetRoute(key)
+    local f = bnetFriends()[key]
+    if f and f.faction and myFaction() and f.faction ~= myFaction() then return f.id end
+end
+
+-- Members on the other faction we can reach over Battle.net (for /fship channel and tests)
+function Comm:BnetReachable()
+    local out = {}
+    for key in pairs(bnetFriends()) do if self:BnetRoute(key) then out[#out + 1] = key end end
+    return out
+end
+
 local function rawSend(item)
     local result
     if item.dist then
@@ -140,6 +196,12 @@ local function rawSend(item)
         if id == 0 then return "sent" end -- left the channel meanwhile; gap fill will cover it
         result = C_ChatInfo.SendAddonMessage(ns.PREFIX, item.text, "CHANNEL", id)
     else
+        local bnet = Comm:BnetRoute(item.key)
+        if bnet then
+            local ok = pcall(BNSendGameData, bnet, ns.PREFIX, item.text)
+            if not ok then ns.Debug("Battle.net send failed") end
+            return "sent"
+        end
         recentTargets[item.key] = GetTime() + 30
         result = C_ChatInfo.SendAddonMessage(ns.PREFIX, item.text, "WHISPER", item.target)
     end
